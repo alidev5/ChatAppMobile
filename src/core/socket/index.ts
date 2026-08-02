@@ -1,0 +1,164 @@
+import { io, Socket } from 'socket.io-client';
+import { API_URL } from '../api/config';
+import { getAccessToken, tryRefreshTokens } from '../api/client';
+import type { ChatMessage, MessageStatus, SendMessagePayload } from '../api/endpoints';
+
+type MessageListener = (message: ChatMessage) => void;
+type StatusListener = (data: {
+  messageId: string;
+  status: MessageStatus;
+  conversationId?: string;
+}) => void;
+type TypingListener = (data: { conversationId: string; userId: string }) => void;
+type PresenceListener = (data: { userId: string; lastSeenAt?: string | null }) => void;
+
+let socket: Socket | null = null;
+const messageListeners = new Set<MessageListener>();
+const statusListeners = new Set<StatusListener>();
+const typingStartListeners = new Set<TypingListener>();
+const typingStopListeners = new Set<TypingListener>();
+const onlineListeners = new Set<PresenceListener>();
+const offlineListeners = new Set<PresenceListener>();
+
+/** Connect with the current accessToken; on auth failure refresh once and reconnect. */
+export function connectSocket(): void {
+  const token = getAccessToken();
+  if (!token) return;
+  if (socket) disconnectSocket();
+
+  socket = io(API_URL, {
+    auth: { token },
+    transports: ['websocket'],
+    reconnection: true,
+    reconnectionDelayMax: 15000,
+  });
+
+  socket.on('message:new', (message: ChatMessage) => {
+    messageListeners.forEach(fn => fn(message));
+  });
+
+  socket.on('message:status', (data: { messageId: string; status: MessageStatus; conversationId?: string }) => {
+    statusListeners.forEach(fn => fn(data));
+  });
+
+  // Some deployments may emit delivered/seen directly; treat them as status updates.
+  socket.on('message:delivered', (data: { messageId: string; conversationId?: string }) => {
+    statusListeners.forEach(fn => fn({ ...data, status: 'delivered' }));
+  });
+  socket.on('message:seen', (data: { messageId: string; conversationId?: string }) => {
+    statusListeners.forEach(fn => fn({ ...data, status: 'seen' }));
+  });
+
+  socket.on('typing:start', (data: { conversationId: string; userId: string }) => {
+    typingStartListeners.forEach(fn => fn(data));
+  });
+  socket.on('typing:stop', (data: { conversationId: string; userId: string }) => {
+    typingStopListeners.forEach(fn => fn(data));
+  });
+
+  socket.on('user:online', (data: { userId: string }) => {
+    onlineListeners.forEach(fn => fn(data));
+  });
+  socket.on('user:offline', (data: { userId: string; lastSeenAt?: string | null }) => {
+    offlineListeners.forEach(fn => fn(data));
+  });
+
+  socket.on('connect_error', async err => {
+    if (/token/i.test(err.message)) {
+      const refreshed = await tryRefreshTokens();
+      if (refreshed && socket) {
+        (socket.auth as { token?: string }).token = getAccessToken() || undefined;
+        socket.connect();
+      }
+    }
+  });
+}
+
+export function disconnectSocket(): void {
+  if (socket) {
+    socket.removeAllListeners();
+    socket.disconnect();
+    socket = null;
+  }
+}
+
+export function isSocketConnected(): boolean {
+  return !!socket && socket.connected;
+}
+
+export function onNewMessage(fn: MessageListener): () => void {
+  messageListeners.add(fn);
+  return () => {
+    messageListeners.delete(fn);
+  };
+}
+
+export function onMessageStatus(fn: StatusListener): () => void {
+  statusListeners.add(fn);
+  return () => {
+    statusListeners.delete(fn);
+  };
+}
+
+export function onTyping(
+  onStart: TypingListener,
+  onStop: TypingListener
+): () => void {
+  typingStartListeners.add(onStart);
+  typingStopListeners.add(onStop);
+  return () => {
+    typingStartListeners.delete(onStart);
+    typingStopListeners.delete(onStop);
+  };
+}
+
+export function onPresence(
+  onOnline: PresenceListener,
+  onOffline: PresenceListener
+): () => void {
+  onlineListeners.add(onOnline);
+  offlineListeners.add(onOffline);
+  return () => {
+    onlineListeners.delete(onOnline);
+    offlineListeners.delete(onOffline);
+  };
+}
+
+export function sendTyping(conversationId: string, typing: boolean): void {
+  if (!socket || !socket.connected) return;
+  socket.emit(typing ? 'typing:start' : 'typing:stop', { conversationId });
+}
+
+export function markDelivered(messageId: string): void {
+  if (!socket || !socket.connected) return;
+  socket.emit('message:delivered', { messageId });
+}
+
+export function markSeen(opts: {
+  messageId?: string;
+  conversationId?: string;
+  messageIds?: string[];
+}): void {
+  if (!socket || !socket.connected) return;
+  socket.emit('message:seen', opts);
+}
+
+export function sendMessage(data: SendMessagePayload): Promise<ChatMessage> {
+  return new Promise((resolve, reject) => {
+    if (!socket || !socket.connected) {
+      reject(new Error('Not connected. Check your network and try again.'));
+      return;
+    }
+    socket
+      .timeout(8000)
+      .emit(
+        'message:send',
+        data,
+        (err: Error | null, resp: { message?: ChatMessage; error?: string }) => {
+          if (err) return reject(new Error('Send timed out'));
+          if (resp.error || !resp.message) return reject(new Error(resp.error || 'Send failed'));
+          resolve(resp.message);
+        }
+      );
+  });
+}

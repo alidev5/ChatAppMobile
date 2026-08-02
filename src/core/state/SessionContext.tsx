@@ -1,0 +1,215 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import {
+  api,
+  AuthTokensResponse,
+  LoginNeedsApproval,
+  LoginOtpRequired,
+  LoginResponse,
+} from '../api/endpoints';
+import { setTokens, setForceLogoutHandler } from '../api/client';
+import { saveSession, loadSession, clearSession } from '../storage';
+import { getDeviceInfo } from '../deviceInfo';
+import { connectSocket, disconnectSocket } from '../socket';
+
+type SessionUser = { id: string; username: string };
+
+export type LoginResult =
+  | { status: 'ok' }
+  | { status: 'needsApproval'; message: string }
+  | {
+      status: 'otpRequired';
+      emailMasked: string;
+      cooldownSeconds: number;
+      emailOrUsername: string;
+      password: string;
+    };
+
+export type SignupResult = { userId: string; message: string; email: string };
+
+type SessionContextValue = {
+  booting: boolean;
+  user: SessionUser | null;
+  login: (emailOrUsername: string, password: string) => Promise<LoginResult>;
+  verifyLoginOtp: (emailOrUsername: string, password: string, otp: string) => Promise<LoginResult>;
+  resendLoginOtp: (
+    emailOrUsername: string,
+    password: string
+  ) => Promise<{ emailMasked: string; cooldownSeconds: number }>;
+  signup: (username: string, email: string, password: string, confirmPassword?: string) => Promise<SignupResult>;
+  logout: () => Promise<void>;
+};
+
+const SessionContext = createContext<SessionContextValue | null>(null);
+
+function isNeedsApproval(data: LoginResponse): data is LoginNeedsApproval {
+  return (data as LoginNeedsApproval).needsApproval === true;
+}
+
+function isOtpRequired(data: LoginResponse): data is LoginOtpRequired {
+  return (data as LoginOtpRequired).otpRequired === true;
+}
+
+export function SessionProvider({ children }: { children: React.ReactNode }) {
+  const [booting, setBooting] = useState(true);
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [refreshTokenValue, setRefreshTokenValue] = useState<string | null>(null);
+
+  const applySession = useCallback(
+    async (data: { user: SessionUser; accessToken: string; refreshToken: string }) => {
+      setTokens(data.accessToken, data.refreshToken);
+      await saveSession(data);
+      setRefreshTokenValue(data.refreshToken);
+      setUser(data.user);
+      connectSocket();
+    },
+    []
+  );
+
+  const teardown = useCallback(() => {
+    disconnectSocket();
+    setTokens(null, null);
+    setUser(null);
+    setRefreshTokenValue(null);
+  }, []);
+
+  // Restore session from the keychain on app start.
+  useEffect(() => {
+    (async () => {
+      try {
+        const stored = await loadSession();
+        if (stored) {
+          setTokens(stored.accessToken, stored.refreshToken);
+          setRefreshTokenValue(stored.refreshToken);
+          setUser(stored.user);
+          connectSocket();
+        }
+      } finally {
+        setBooting(false);
+      }
+    })();
+  }, []);
+
+  // API client calls this when a 401 can't be recovered by refresh.
+  useEffect(() => {
+    setForceLogoutHandler(() => {
+      teardown();
+    });
+  }, [teardown]);
+
+  const resolveLoginResponse = useCallback(
+    async (
+      data: LoginResponse,
+      emailOrUsername: string,
+      password: string
+    ): Promise<LoginResult> => {
+      if (isNeedsApproval(data)) {
+        return { status: 'needsApproval', message: data.message };
+      }
+      if (isOtpRequired(data)) {
+        return {
+          status: 'otpRequired',
+          emailMasked: data.emailMasked,
+          cooldownSeconds: data.cooldownSeconds ?? 60,
+          emailOrUsername,
+          password,
+        };
+      }
+      const tokens = data as AuthTokensResponse;
+      if (!tokens?.accessToken || !tokens?.refreshToken || !tokens?.user) {
+        throw new Error('Login incomplete — please try again');
+      }
+      await applySession(tokens);
+      return { status: 'ok' };
+    },
+    [applySession]
+  );
+
+  const login = useCallback(
+    async (emailOrUsername: string, password: string): Promise<LoginResult> => {
+      const device = await getDeviceInfo();
+      const data = await api.login({
+        emailOrUsername,
+        password,
+        ...device,
+      });
+      return resolveLoginResponse(data, emailOrUsername, password);
+    },
+    [resolveLoginResponse]
+  );
+
+  const verifyLoginOtp = useCallback(
+    async (emailOrUsername: string, password: string, otp: string): Promise<LoginResult> => {
+      const device = await getDeviceInfo();
+      const data = await api.verifyLoginOtp({
+        emailOrUsername,
+        password,
+        otp,
+        ...device,
+      });
+      return resolveLoginResponse(data, emailOrUsername, password);
+    },
+    [resolveLoginResponse]
+  );
+
+  const resendLoginOtp = useCallback(
+    async (emailOrUsername: string, password: string) => {
+      const data = await api.resendLoginOtp({ emailOrUsername, password });
+      return {
+        emailMasked: data.emailMasked,
+        cooldownSeconds: data.cooldownSeconds ?? 60,
+      };
+    },
+    []
+  );
+
+  const signup = useCallback(
+    async (
+      username: string,
+      email: string,
+      password: string,
+      confirmPassword?: string
+    ): Promise<SignupResult> => {
+      const device = await getDeviceInfo();
+      const data = await api.signup({
+        username,
+        email,
+        password,
+        confirmPassword,
+        deviceId: device.deviceId,
+      });
+      // Signup does not issue tokens — caller navigates to verification pending.
+      return { userId: String(data.userId), message: data.message, email };
+    },
+    []
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      if (refreshTokenValue) await api.logout(refreshTokenValue);
+    } catch {
+      // Server revocation is best-effort; clear locally regardless.
+    }
+    await clearSession();
+    teardown();
+  }, [refreshTokenValue, teardown]);
+
+  const value = useMemo(
+    () => ({ booting, user, login, verifyLoginOtp, resendLoginOtp, signup, logout }),
+    [booting, user, login, verifyLoginOtp, resendLoginOtp, signup, logout]
+  );
+
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+export function useSession(): SessionContextValue {
+  const ctx = useContext(SessionContext);
+  if (!ctx) throw new Error('useSession must be used inside SessionProvider');
+  return ctx;
+}
