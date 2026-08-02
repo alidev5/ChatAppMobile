@@ -49,7 +49,7 @@ type SessionContextValue = {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-const SESSION_PING_MS = 3000;
+const SESSION_PING_MS = 2000;
 
 function isNeedsApproval(data: LoginResponse): data is LoginNeedsApproval {
   return (data as LoginNeedsApproval).needsApproval === true;
@@ -97,10 +97,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   );
 
   const teardown = useCallback(async () => {
-    disconnectSocket();
-    setTokens(null, null);
-    setRefreshTokenValue(null);
+    // Clear React session first so navigation flips to Login immediately.
     setUser(null);
+    setRefreshTokenValue(null);
+    setTokens(null, null);
+    disconnectSocket();
     await clearSession();
   }, []);
 
@@ -124,9 +125,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // API client calls this when a 401 can't be recovered by refresh.
   useEffect(() => {
     setForceLogoutHandler((reason) => {
+      void teardown();
       const copy = logoutToastCopy(reason);
       showToast(copy.title, copy.body, 'danger');
-      void teardown();
     });
   }, [teardown, showToast]);
 

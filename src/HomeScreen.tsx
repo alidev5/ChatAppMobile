@@ -11,9 +11,11 @@ import { Avatar } from './components/ui';
 import { useToast } from './components/Toast';
 import { colors, spacing, shadow, radius } from './theme';
 import { api } from './core/api/endpoints';
+import { triggerForceLogout } from './core/api/client';
 import type { ConversationSummary } from './core/api/endpoints';
+import { getDeviceId } from './core/storage';
 
-const NOTIFICATION_POLL_MS = 30000;
+const NOTIFICATION_POLL_MS = 8000;
 
 type Tab = 'chats' | 'friends' | 'search';
 
@@ -48,11 +50,33 @@ export function HomeScreen({
   const pollNotifications = useCallback(async () => {
     try {
       const items = await api.listNotifications();
+      const myDeviceId = await getDeviceId();
       const unread = items.filter(
-        n => !n.readAt && (n.type === 'device_approved' || n.type === 'device_rejected')
+        n =>
+          !n.readAt &&
+          (n.type === 'device_approved' || n.type === 'device_rejected')
       );
       const fresh = unread.filter(n => !shownRef.current.has(n.id));
       if (fresh.length === 0) return;
+
+      // Revoke / reject for THIS device, or admin force-logout → hard logout immediately.
+      const kill = fresh.find(n => {
+        if (n.type !== 'device_rejected') return false;
+        const reason = n.meta && typeof n.meta.reason === 'string' ? n.meta.reason : '';
+        if (reason === 'force_logout') return true;
+        const metaId = n.meta && typeof n.meta.deviceId === 'string' ? n.meta.deviceId : null;
+        return !metaId || metaId === myDeviceId;
+      });
+      if (kill) {
+        for (const n of fresh) shownRef.current.add(n.id);
+        const reason =
+          kill.meta && kill.meta.reason === 'force_logout'
+            ? 'Session revoked'
+            : 'Device session revoked';
+        await triggerForceLogout(reason);
+        return;
+      }
+
       for (const n of fresh) {
         shownRef.current.add(n.id);
         const tone = n.type === 'device_approved' ? 'success' : 'danger';
@@ -60,7 +84,7 @@ export function HomeScreen({
       }
       await api.markNotificationsRead(fresh.map(n => n.id));
     } catch {
-      // best-effort; retry on next poll
+      // best-effort; 401 already forces logout via the API client
     }
   }, [showToast]);
 

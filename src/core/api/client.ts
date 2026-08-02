@@ -36,6 +36,17 @@ export function setTokensRefreshedHandler(fn: (access: string) => void) {
 
 let refreshPromise: Promise<boolean> | null = null;
 
+function isSessionDeadMessage(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes('device session revoked') ||
+    m.includes('session revoked') ||
+    m.includes('device not approved') ||
+    m.includes('account unavailable') ||
+    m.includes('invalid session')
+  );
+}
+
 /** Rotate tokens via /auth/refresh. Returns true on success. Deduplicates concurrent calls. */
 export async function tryRefreshTokens(): Promise<boolean> {
   if (refreshPromise) return refreshPromise;
@@ -53,7 +64,11 @@ export async function tryRefreshTokens(): Promise<boolean> {
       refreshToken = json.refreshToken;
       const stored = await loadSession();
       if (stored) {
-        await saveSession({ ...stored, accessToken: json.accessToken, refreshToken: json.refreshToken });
+        await saveSession({
+          ...stored,
+          accessToken: json.accessToken,
+          refreshToken: json.refreshToken,
+        });
       }
       if (onTokensRefreshed && accessToken) onTokensRefreshed(accessToken);
       return true;
@@ -66,19 +81,25 @@ export async function tryRefreshTokens(): Promise<boolean> {
   return refreshPromise;
 }
 
-async function triggerForceLogout(reason?: string) {
-  if (forceLogoutInFlight) return;
+/** Clear local auth and notify the session layer (login screen). Safe to call repeatedly. */
+export async function triggerForceLogout(reason?: string) {
+  if (forceLogoutInFlight) {
+    // Still notify UI if tokens linger — handler is idempotent.
+    if (onForceLogout) onForceLogout(reason);
+    return;
+  }
   forceLogoutInFlight = true;
   try {
-    await clearSession();
-    setTokens(null, null);
+    // Drop in-memory tokens first so no further request can reuse them.
+    accessToken = null;
     refreshToken = null;
+    setTokens(null, null);
     if (onForceLogout) onForceLogout(reason);
+    await clearSession();
   } finally {
-    // Allow a later login session to force-logout again.
     setTimeout(() => {
       forceLogoutInFlight = false;
-    }, 500);
+    }, 800);
   }
 }
 
@@ -94,7 +115,6 @@ async function rawRequest(method: string, path: string, body?: unknown): Promise
 }
 
 async function rawFormData(path: string, formData: FormData): Promise<Response> {
-  // Do NOT set Content-Type — fetch must attach the multipart boundary.
   return fetch(`${API_URL}${path}`, {
     method: 'POST',
     headers: {
@@ -117,23 +137,27 @@ async function readErrorMessage(res: Response): Promise<string> {
 async function withAuthRetry(doFetch: () => Promise<Response>): Promise<Response> {
   let res = await doFetch();
 
-  if (res.status === 401 && refreshToken) {
-    const refreshed = await tryRefreshTokens();
-    if (refreshed) {
-      res = await doFetch();
-    } else {
-      const reason = await readErrorMessage(res);
-      await triggerForceLogout(reason);
-      throw new ApiError(401, reason);
-    }
-  }
+  if (res.status !== 401) return res;
 
-  // Refresh succeeded but the retried call is still unauthorized (e.g. device
-  // was revoked / force-logged-out) — clear session and return to login.
-  if (res.status === 401) {
-    const reason = await readErrorMessage(res);
+  const reason = await readErrorMessage(res);
+
+  // Hard session kills: do not attempt refresh — go straight to login.
+  if (isSessionDeadMessage(reason) || !refreshToken) {
     await triggerForceLogout(reason);
     throw new ApiError(401, reason);
+  }
+
+  const refreshed = await tryRefreshTokens();
+  if (!refreshed) {
+    await triggerForceLogout(reason);
+    throw new ApiError(401, reason);
+  }
+
+  res = await doFetch();
+  if (res.status === 401) {
+    const retryReason = await readErrorMessage(res);
+    await triggerForceLogout(retryReason);
+    throw new ApiError(401, retryReason);
   }
 
   return res;
