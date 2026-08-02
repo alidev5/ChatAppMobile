@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSession } from './core/state/SessionContext';
 import { useChat } from './core/state/ChatContext';
@@ -8,12 +8,12 @@ import { FriendsScreen } from './features/friends/FriendsScreen';
 import { SearchScreen } from './features/search/SearchScreen';
 import { ChatIcon, MoreIcon, PeopleIcon, SearchIcon } from './components/icons';
 import { Avatar } from './components/ui';
+import { useToast } from './components/Toast';
 import { colors, spacing, shadow, radius } from './theme';
 import { api } from './core/api/endpoints';
 import type { ConversationSummary } from './core/api/endpoints';
 
 const NOTIFICATION_POLL_MS = 30000;
-const SESSION_POLL_MS = 9000;
 
 type Tab = 'chats' | 'friends' | 'search';
 
@@ -40,6 +40,7 @@ export function HomeScreen({
 }) {
   const { user, logout } = useSession();
   const { refreshConversations } = useChat();
+  const { showToast } = useToast();
   const [tab, setTab] = useState<Tab>('chats');
   const [menuOpen, setMenuOpen] = useState(false);
   const shownRef = useRef(new Set<string>());
@@ -54,13 +55,14 @@ export function HomeScreen({
       if (fresh.length === 0) return;
       for (const n of fresh) {
         shownRef.current.add(n.id);
-        Alert.alert(n.title, n.body || undefined);
+        const tone = n.type === 'device_approved' ? 'success' : 'danger';
+        showToast(n.title, n.body || undefined, tone);
       }
       await api.markNotificationsRead(fresh.map(n => n.id));
     } catch {
       // best-effort; retry on next poll
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     if (!user) return;
@@ -69,14 +71,9 @@ export function HomeScreen({
     return () => clearInterval(interval);
   }, [user, pollNotifications]);
 
-  // Lightweight authed poll so a device revocation signs the user out quickly
-  // (the 401 middleware forces logout as soon as any authed call fails).
   useEffect(() => {
     if (!user) return;
-    const interval = setInterval(() => {
-      refreshConversations().catch(() => {});
-    }, SESSION_POLL_MS);
-    return () => clearInterval(interval);
+    void refreshConversations().catch(() => {});
   }, [user, refreshConversations]);
 
   const onLogout = () => {

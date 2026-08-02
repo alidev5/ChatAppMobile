@@ -17,6 +17,7 @@ import { setTokens, setForceLogoutHandler } from '../api/client';
 import { saveSession, loadSession, clearSession } from '../storage';
 import { getDeviceInfo } from '../deviceInfo';
 import { connectSocket, disconnectSocket } from '../socket';
+import { useToast } from '../../components/Toast';
 
 type SessionUser = { id: string; username: string };
 
@@ -48,6 +49,8 @@ type SessionContextValue = {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
+const SESSION_PING_MS = 3000;
+
 function isNeedsApproval(data: LoginResponse): data is LoginNeedsApproval {
   return (data as LoginNeedsApproval).needsApproval === true;
 }
@@ -56,7 +59,28 @@ function isOtpRequired(data: LoginResponse): data is LoginOtpRequired {
   return (data as LoginOtpRequired).otpRequired === true;
 }
 
+function logoutToastCopy(reason?: string): { title: string; body: string } {
+  const r = (reason || '').toLowerCase();
+  if (r.includes('device')) {
+    return {
+      title: 'Device signed out',
+      body: 'This device was revoked. Sign in again to request access.',
+    };
+  }
+  if (r.includes('account')) {
+    return {
+      title: 'Account unavailable',
+      body: 'Your account is no longer active. Contact support if this is unexpected.',
+    };
+  }
+  return {
+    title: 'Signed out',
+    body: 'Your session ended. Please sign in again.',
+  };
+}
+
 export function SessionProvider({ children }: { children: React.ReactNode }) {
+  const { showToast } = useToast();
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [refreshTokenValue, setRefreshTokenValue] = useState<string | null>(null);
@@ -72,11 +96,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const teardown = useCallback(() => {
+  const teardown = useCallback(async () => {
     disconnectSocket();
     setTokens(null, null);
-    setUser(null);
     setRefreshTokenValue(null);
+    setUser(null);
+    await clearSession();
   }, []);
 
   // Restore session from the keychain on app start.
@@ -98,10 +123,25 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   // API client calls this when a 401 can't be recovered by refresh.
   useEffect(() => {
-    setForceLogoutHandler(() => {
-      teardown();
+    setForceLogoutHandler((reason) => {
+      const copy = logoutToastCopy(reason);
+      showToast(copy.title, copy.body, 'danger');
+      void teardown();
     });
-  }, [teardown]);
+  }, [teardown, showToast]);
+
+  // Fast session ping on every authenticated screen (Home, Chat, Devices…).
+  useEffect(() => {
+    if (!user) return;
+    const tick = () => {
+      void api.checkSession().catch(() => {
+        // 401 path clears session + navigates to Login via force-logout handler.
+      });
+    };
+    tick();
+    const interval = setInterval(tick, SESSION_PING_MS);
+    return () => clearInterval(interval);
+  }, [user]);
 
   const resolveLoginResponse = useCallback(
     async (
@@ -196,8 +236,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Server revocation is best-effort; clear locally regardless.
     }
-    await clearSession();
-    teardown();
+    await teardown();
   }, [refreshTokenValue, teardown]);
 
   const value = useMemo(

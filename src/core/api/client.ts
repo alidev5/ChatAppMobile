@@ -9,12 +9,13 @@ export class ApiError extends Error {
   }
 }
 
-type Listener = () => void;
+type ForceLogoutListener = (reason?: string) => void;
 
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
-let onForceLogout: Listener | null = null;
+let onForceLogout: ForceLogoutListener | null = null;
 let onTokensRefreshed: ((access: string) => void) | null = null;
+let forceLogoutInFlight = false;
 
 export function setTokens(access: string | null, refresh: string | null) {
   accessToken = access;
@@ -25,7 +26,7 @@ export function getAccessToken() {
   return accessToken;
 }
 
-export function setForceLogoutHandler(fn: Listener) {
+export function setForceLogoutHandler(fn: ForceLogoutListener) {
   onForceLogout = fn;
 }
 
@@ -65,6 +66,22 @@ export async function tryRefreshTokens(): Promise<boolean> {
   return refreshPromise;
 }
 
+async function triggerForceLogout(reason?: string) {
+  if (forceLogoutInFlight) return;
+  forceLogoutInFlight = true;
+  try {
+    await clearSession();
+    setTokens(null, null);
+    refreshToken = null;
+    if (onForceLogout) onForceLogout(reason);
+  } finally {
+    // Allow a later login session to force-logout again.
+    setTimeout(() => {
+      forceLogoutInFlight = false;
+    }, 500);
+  }
+}
+
 async function rawRequest(method: string, path: string, body?: unknown): Promise<Response> {
   return fetch(`${API_URL}${path}`, {
     method,
@@ -87,6 +104,16 @@ async function rawFormData(path: string, formData: FormData): Promise<Response> 
   });
 }
 
+async function readErrorMessage(res: Response): Promise<string> {
+  try {
+    const json = await res.clone().json();
+    if (json && typeof json.error === 'string') return json.error;
+  } catch {
+    // ignore
+  }
+  return 'Session expired';
+}
+
 async function withAuthRetry(doFetch: () => Promise<Response>): Promise<Response> {
   let res = await doFetch();
 
@@ -95,20 +122,18 @@ async function withAuthRetry(doFetch: () => Promise<Response>): Promise<Response
     if (refreshed) {
       res = await doFetch();
     } else {
-      await clearSession();
-      setTokens(null, null);
-      if (onForceLogout) onForceLogout();
-      throw new ApiError(401, 'Session expired');
+      const reason = await readErrorMessage(res);
+      await triggerForceLogout(reason);
+      throw new ApiError(401, reason);
     }
   }
 
   // Refresh succeeded but the retried call is still unauthorized (e.g. device
-  // was revoked/un-approved) — force logout instead of surfacing a raw error.
+  // was revoked / force-logged-out) — clear session and return to login.
   if (res.status === 401) {
-    await clearSession();
-    setTokens(null, null);
-    if (onForceLogout) onForceLogout();
-    throw new ApiError(401, 'Session expired');
+    const reason = await readErrorMessage(res);
+    await triggerForceLogout(reason);
+    throw new ApiError(401, reason);
   }
 
   return res;

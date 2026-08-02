@@ -290,7 +290,9 @@ export const api = {
       `/conversations/${conversationId}/search?q=${encodeURIComponent(q)}`
     ),
 
-  // --- notifications ---
+  // --- session / notifications ---
+
+  checkSession: () => request<{ ok: boolean }>('GET', '/user/session'),
 
   listNotifications: () => request<UserNotification[]>('GET', '/user/notifications'),
 

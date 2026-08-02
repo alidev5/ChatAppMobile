@@ -5,6 +5,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from './core/state/SessionContext';
 import { ChatProvider } from './core/state/ChatContext';
+import { ToastProvider } from './components/Toast';
 import { LoginScreen } from './auth/LoginScreen';
 import { SignupScreen } from './auth/SignupScreen';
 import { VerificationPendingScreen } from './auth/VerificationPendingScreen';
@@ -107,13 +108,15 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
-      <SessionProvider>
-        <ChatProvider>
-          <NavigationContainer theme={navTheme}>
-            <Router />
-          </NavigationContainer>
-        </ChatProvider>
-      </SessionProvider>
+      <ToastProvider>
+        <SessionProvider>
+          <ChatProvider>
+            <NavigationContainer theme={navTheme}>
+              <Router />
+            </NavigationContainer>
+          </ChatProvider>
+        </SessionProvider>
+      </ToastProvider>
     </SafeAreaProvider>
   );
 }
