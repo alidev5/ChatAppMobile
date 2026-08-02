@@ -13,7 +13,6 @@ import { colors, spacing, shadow, radius } from './theme';
 import { api } from './core/api/endpoints';
 import { triggerForceLogout } from './core/api/client';
 import type { ConversationSummary } from './core/api/endpoints';
-import { getDeviceId } from './core/storage';
 
 const NOTIFICATION_POLL_MS = 8000;
 
@@ -50,7 +49,6 @@ export function HomeScreen({
   const pollNotifications = useCallback(async () => {
     try {
       const items = await api.listNotifications();
-      const myDeviceId = await getDeviceId();
       const unread = items.filter(
         n =>
           !n.readAt &&
@@ -59,28 +57,28 @@ export function HomeScreen({
       const fresh = unread.filter(n => !shownRef.current.has(n.id));
       if (fresh.length === 0) return;
 
-      // Revoke / reject for THIS device, or admin force-logout → hard logout immediately.
-      const kill = fresh.find(n => {
-        if (n.type !== 'device_rejected') return false;
-        const reason = n.meta && typeof n.meta.reason === 'string' ? n.meta.reason : '';
-        if (reason === 'force_logout') return true;
-        const metaId = n.meta && typeof n.meta.deviceId === 'string' ? n.meta.deviceId : null;
-        return !metaId || metaId === myDeviceId;
-      });
-      if (kill) {
+      // Revoke notice: confirm with /user/session before hard-logout
+      // (stale notifications after re-approve must not kick a valid session).
+      const maybeRevoked = fresh.find(n => n.type === 'device_rejected');
+      if (maybeRevoked) {
         for (const n of fresh) shownRef.current.add(n.id);
-        const reason =
-          kill.meta && kill.meta.reason === 'force_logout'
-            ? 'Session revoked'
-            : 'Device session revoked';
-        await triggerForceLogout(reason);
+        try {
+          await api.checkSession();
+          showToast(maybeRevoked.title, maybeRevoked.body || undefined, 'danger');
+          await api.markNotificationsRead(fresh.map(n => n.id));
+        } catch {
+          const reason =
+            maybeRevoked.meta && maybeRevoked.meta.reason === 'force_logout'
+              ? 'Session revoked'
+              : 'Device session revoked';
+          await triggerForceLogout(reason);
+        }
         return;
       }
 
       for (const n of fresh) {
         shownRef.current.add(n.id);
-        const tone = n.type === 'device_approved' ? 'success' : 'danger';
-        showToast(n.title, n.body || undefined, tone);
+        showToast(n.title, n.body || undefined, 'success');
       }
       await api.markNotificationsRead(fresh.map(n => n.id));
     } catch {
