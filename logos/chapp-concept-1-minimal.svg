@@ -1,0 +1,17 @@
+<svg width="100%" viewBox="0 0 200 200" role="img">
+  <title>Chapp Concept 1 - Minimal Message Icon</title>
+  <desc>Premium minimal messaging icon with clean chat bubble</desc>
+  
+  <!-- Perfect circular background -->
+  <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+  
+  <!-- Elegant chat message bubble centered -->
+  <g transform="translate(100, 100)">
+    <!-- Main message bubble with smooth curves -->
+    <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white"/>
+    
+    <!-- Subtle message lines (text representation) -->
+    <line x1="-30" y1="4" x2="25" y2="4" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+    <line x1="-30" y1="14" x2="12" y2="14" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+  </g>
+</svg>

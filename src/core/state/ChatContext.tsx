@@ -115,17 +115,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const loadMessages = useCallback(async (conversationId: string) => {
     const msgs = (await api.getMessages(conversationId, { limit: 40 })).map(normalizeMessage);
     setMessagesByConv(prev => {
-      const pendingLocal = (prev[conversationId] || []).filter(m => m.pending || m.failed);
+      const existing = prev[conversationId] || [];
+      const pendingLocal = existing.filter(m => m.pending || m.failed);
+      const existingById = new Map(existing.map(m => [m.id, m]));
       // Merge server statuses onto local list; keep pending/failed locals.
-      const byId = new Map(msgs.map(m => [m.id, m]));
-      const merged = msgs.map(m => ({ ...m }));
+      // Keep the previously seen mediaUrl for a message: presigned URLs vary
+      // per request and swapping them makes images flicker/re-download.
+      const merged = msgs.map(m => {
+        const prior = existingById.get(m.id);
+        if (prior?.mediaUrl && m.mediaUrl && prior.mediaUrl !== m.mediaUrl) {
+          return { ...m, mediaUrl: prior.mediaUrl };
+        }
+        return { ...m };
+      });
       for (const local of pendingLocal) {
         if (!merged.some(m => m.clientMsgId && m.clientMsgId === local.clientMsgId)) {
           merged.push(local);
         }
       }
-      // Also refresh statuses for already-loaded own messages that may have advanced.
-      void byId;
       return { ...prev, [conversationId]: merged };
     });
   }, []);

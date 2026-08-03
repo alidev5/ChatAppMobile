@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chapp Premium Logo Concepts</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: linear-gradient(135deg, #f5f5f7 0%, #ffffff 100%);
+      padding: 40px 20px;
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 60px;
+    }
+    h1 {
+      font-size: 48px;
+      font-weight: 700;
+      color: #1a1f3a;
+      margin-bottom: 12px;
+      letter-spacing: -1px;
+    }
+    .subtitle {
+      font-size: 18px;
+      color: #666;
+      font-weight: 400;
+    }
+    .concepts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 40px;
+      margin-bottom: 60px;
+    }
+    .concept {
+      background: white;
+      border-radius: 20px;
+      padding: 40px 30px;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+      transition: all 0.3s ease;
+    }
+    .concept:hover {
+      box-shadow: 0 8px 32px rgba(88, 86, 214, 0.12);
+      transform: translateY(-4px);
+    }
+    .concept-icon-area {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 200px;
+      margin-bottom: 30px;
+      background: linear-gradient(135deg, #f9f9fb 0%, #f5f5f7 100%);
+      border-radius: 16px;
+      position: relative;
+    }
+    .concept-icon-area svg {
+      width: 160px;
+      height: 160px;
+    }
+    .concept h2 {
+      font-size: 24px;
+      color: #1a1f3a;
+      margin-bottom: 12px;
+      font-weight: 600;
+    }
+    .concept p {
+      color: #666;
+      font-size: 15px;
+      margin-bottom: 20px;
+      line-height: 1.7;
+    }
+    .features {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .feature {
+      display: flex;
+      align-items: center;
+      font-size: 14px;
+      color: #333;
+    }
+    .feature:before {
+      content: "✓";
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      background: #5856D6;
+      color: white;
+      border-radius: 50%;
+      margin-right: 10px;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .scale-guide {
+      background: white;
+      border-radius: 20px;
+      padding: 40px;
+      margin-bottom: 40px;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+    }
+    .scale-guide h2 {
+      font-size: 28px;
+      color: #1a1f3a;
+      margin-bottom: 30px;
+      font-weight: 600;
+    }
+    .scale-examples {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 20px;
+    }
+    .scale-item {
+      text-align: center;
+    }
+    .scale-item-preview {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: linear-gradient(135deg, #f9f9fb 0%, #f5f5f7 100%);
+      border-radius: 12px;
+      margin-bottom: 12px;
+    }
+    .scale-item svg {
+      width: 100%;
+      height: 100%;
+    }
+    .size-16 .scale-item-preview { width: 16px; height: 16px; }
+    .size-32 .scale-item-preview { width: 32px; height: 32px; }
+    .size-64 .scale-item-preview { width: 64px; height: 64px; }
+    .size-128 .scale-item-preview { width: 128px; height: 128px; }
+    .size-256 .scale-item-preview { width: 256px; height: 256px; }
+    .scale-label {
+      font-size: 13px;
+      color: #666;
+      font-weight: 500;
+    }
+    .color-guide {
+      background: white;
+      border-radius: 20px;
+      padding: 40px;
+      margin-bottom: 40px;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+    }
+    .color-guide h2 {
+      font-size: 28px;
+      color: #1a1f3a;
+      margin-bottom: 30px;
+      font-weight: 600;
+    }
+    .colors {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 20px;
+    }
+    .color-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 15px;
+    }
+    .color-box {
+      width: 60px;
+      height: 60px;
+      border-radius: 12px;
+      flex-shrink: 0;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    }
+    .color-info h3 {
+      font-size: 14px;
+      color: #1a1f3a;
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    .color-info p {
+      font-size: 13px;
+      color: #999;
+      font-family: 'Courier New', monospace;
+    }
+    .footer {
+      text-align: center;
+      color: #999;
+      font-size: 14px;
+      padding-top: 40px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>Chapp Premium Logo System</h1>
+      <p class="subtitle">Three production-ready concepts with elegant message bubble icon</p>
+    </div>
+
+    <div class="concepts">
+      <!-- Concept 1 -->
+      <div class="concept">
+        <div class="concept-icon-area">
+          <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+            <g transform="translate(100, 100)">
+              <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white"/>
+              <line x1="-30" y1="4" x2="25" y2="4" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+              <line x1="-30" y1="14" x2="12" y2="14" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+            </g>
+          </svg>
+        </div>
+        <h2>Minimal Edition</h2>
+        <p>Ultra-clean message bubble. Perfect for favicons, mobile icons, and minimal interfaces. Instantly recognizable as a messaging app.</p>
+        <div class="features">
+          <div class="feature">WhatsApp-inspired design</div>
+          <div class="feature">Scales to 16px minimum</div>
+          <div class="feature">High contrast & crisp</div>
+          <div class="feature">Dark/light mode ready</div>
+        </div>
+      </div>
+
+      <!-- Concept 2 -->
+      <div class="concept">
+        <div class="concept-icon-area">
+          <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="pg" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" style="stop-color:#6B5FE8;stop-opacity:1" />
+                <stop offset="100%" style="stop-color:#5856D6;stop-opacity:1" />
+              </linearGradient>
+            </defs>
+            <circle cx="100" cy="100" r="98" fill="none" stroke="url(#pg)" stroke-width="2" opacity="0.3"/>
+            <circle cx="100" cy="100" r="95" fill="url(#pg)"/>
+            <ellipse cx="100" cy="70" rx="50" ry="35" fill="white" opacity="0.08"/>
+            <g transform="translate(100, 100)">
+              <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white" opacity="0.95"/>
+              <line x1="-30" y1="4" x2="25" y2="4" stroke="#6B5FE8" stroke-width="2.5" stroke-linecap="round" opacity="0.65"/>
+              <line x1="-30" y1="14" x2="12" y2="14" stroke="#6B5FE8" stroke-width="2.5" stroke-linecap="round" opacity="0.65"/>
+            </g>
+          </svg>
+        </div>
+        <h2>Premium Glassmorphism</h2>
+        <p>Luxury appeal with subtle depth. Premium gradients, soft glows, and glass effects for high-end SaaS interfaces and modern design.</p>
+        <div class="features">
+          <div class="feature">Elegant gradient background</div>
+          <div class="feature">Soft outer glow effect</div>
+          <div class="feature">Inner glass highlight</div>
+          <div class="feature">Premium, sophisticated feel</div>
+        </div>
+      </div>
+
+      <!-- Concept 3 -->
+      <div class="concept">
+        <div class="concept-icon-area">
+          <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+            <g transform="translate(100, 100)">
+              <path d="M -40 -30 L 40 -30 Q 48 -30 48 -22 L 48 24 Q 48 32 40 32 L -15 32 L -32 46 L -18 32 L -40 32 Q -48 32 -48 24 L -48 -22 Q -48 -30 -40 -30 Z" fill="white"/>
+              <line x1="-32" y1="4" x2="28" y2="4" stroke="#5856D6" stroke-width="2.2" stroke-linecap="round"/>
+              <line x1="-32" y1="16" x2="14" y2="16" stroke="#5856D6" stroke-width="2.2" stroke-linecap="round"/>
+            </g>
+          </svg>
+        </div>
+        <h2>Flat Enterprise</h2>
+        <p>Professional and trustworthy. Perfect geometric proportions for corporate, SaaS, and enterprise applications. Maximum clarity.</p>
+        <div class="features">
+          <div class="feature">Pixel-perfect geometry</div>
+          <div class="feature">Enterprise-grade quality</div>
+          <div class="feature">Zero visual distractions</div>
+          <div class="feature">Maximum legibility</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scale Guide -->
+    <div class="scale-guide">
+      <h2>Scale Performance (All Concepts)</h2>
+      <p style="color: #666; margin-bottom: 30px;">Icons remain perfectly crisp and instantly recognizable at any scale, from favicon to billboard.</p>
+      <div class="scale-examples">
+        <div class="size-16">
+          <div class="scale-item-preview">
+            <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+              <g transform="translate(100, 100)">
+                <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white"/>
+                <line x1="-30" y1="4" x2="25" y2="4" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+                <line x1="-30" y1="14" x2="12" y2="14" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+              </g>
+            </svg>
+          </div>
+          <div class="scale-label">Favicon (16px)</div>
+        </div>
+        <div class="size-32">
+          <div class="scale-item-preview">
+            <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+              <g transform="translate(100, 100)">
+                <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white"/>
+                <line x1="-30" y1="4" x2="25" y2="4" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+                <line x1="-30" y1="14" x2="12" y2="14" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+              </g>
+            </svg>
+          </div>
+          <div class="scale-label">Nav Icon (32px)</div>
+        </div>
+        <div class="size-64">
+          <div class="scale-item-preview">
+            <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+              <g transform="translate(100, 100)">
+                <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white"/>
+                <line x1="-30" y1="4" x2="25" y2="4" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+                <line x1="-30" y1="14" x2="12" y2="14" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+              </g>
+            </svg>
+          </div>
+          <div class="scale-label">Standard (64px)</div>
+        </div>
+        <div class="size-128">
+          <div class="scale-item-preview">
+            <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+              <g transform="translate(100, 100)">
+                <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white"/>
+                <line x1="-30" y1="4" x2="25" y2="4" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+                <line x1="-30" y1="14" x2="12" y2="14" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+              </g>
+            </svg>
+          </div>
+          <div class="scale-label">App Store (128px)</div>
+        </div>
+        <div class="size-256">
+          <div class="scale-item-preview">
+            <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+              <g transform="translate(100, 100)">
+                <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white"/>
+                <line x1="-30" y1="4" x2="25" y2="4" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+                <line x1="-30" y1="14" x2="12" y2="14" stroke="#5856D6" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+              </g>
+            </svg>
+          </div>
+          <div class="scale-label">Hero (256px+)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Color Palette -->
+    <div class="color-guide">
+      <h2>Brand Color Palette</h2>
+      <div class="colors">
+        <div class="color-item">
+          <div class="color-box" style="background: #5856D6;"></div>
+          <div class="color-info">
+            <h3>Primary Indigo</h3>
+            <p>#5856D6</p>
+          </div>
+        </div>
+        <div class="color-item">
+          <div class="color-box" style="background: #1a1f3a;"></div>
+          <div class="color-info">
+            <h3>Navy Text</h3>
+            <p>#1a1f3a</p>
+          </div>
+        </div>
+        <div class="color-item">
+          <div class="color-box" style="background: #ffffff; border: 1px solid #e0e0e0;"></div>
+          <div class="color-info">
+            <h3>Icon Color</h3>
+            <p>#ffffff</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <p>All concepts are production-ready SVG files, WhatsApp-inspired, 100% original, and optimized for responsive scaling from 16px to 1024px+</p>
+    </div>
+  </div>
+</body>
+</html>

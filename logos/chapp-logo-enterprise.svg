@@ -1,0 +1,17 @@
+<svg width="100%" viewBox="0 0 600 180" role="img">
+  <title>Chapp Logo - Enterprise Flat</title>
+  <desc>Horizontal enterprise logo with message bubble icon</desc>
+  
+  <!-- Perfect circular background -->
+  <circle cx="70" cy="90" r="65" fill="#5856D6"/>
+  
+  <!-- Message bubble - enterprise clean -->
+  <g transform="translate(70, 90)">
+    <path d="M -34 -26 L 34 -26 Q 42 -26 42 -18 L 42 20 Q 42 28 34 28 L -14 28 L -30 42 L -16 28 L -34 28 Q -42 28 -42 20 L -42 -18 Q -42 -26 -34 -26 Z" fill="white"/>
+    <line x1="-26" y1="2" x2="24" y2="2" stroke="#5856D6" stroke-width="2" stroke-linecap="round"/>
+    <line x1="-26" y1="13" x2="10" y2="13" stroke="#5856D6" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  
+  <!-- Enterprise Typography -->
+  <text x="180" y="125" font-size="68" font-weight="700" fill="#1a1f3a" letter-spacing="-1.5" font-family="system-ui, -apple-system, sans-serif">chapp</text>
+</svg>

@@ -11,7 +11,6 @@ import { Avatar } from './components/ui';
 import { useToast } from './components/Toast';
 import { colors, spacing, shadow, radius } from './theme';
 import { api } from './core/api/endpoints';
-import { triggerForceLogout } from './core/api/client';
 import type { ConversationSummary } from './core/api/endpoints';
 
 const NOTIFICATION_POLL_MS = 8000;
@@ -57,28 +56,14 @@ export function HomeScreen({
       const fresh = unread.filter(n => !shownRef.current.has(n.id));
       if (fresh.length === 0) return;
 
-      // Revoke notice: confirm with /user/session before hard-logout
-      // (stale notifications after re-approve must not kick a valid session).
-      const maybeRevoked = fresh.find(n => n.type === 'device_rejected');
-      if (maybeRevoked) {
-        for (const n of fresh) shownRef.current.add(n.id);
-        try {
-          await api.checkSession();
-          showToast(maybeRevoked.title, maybeRevoked.body || undefined, 'danger');
-          await api.markNotificationsRead(fresh.map(n => n.id));
-        } catch {
-          const reason =
-            maybeRevoked.meta && maybeRevoked.meta.reason === 'force_logout'
-              ? 'Session revoked'
-              : 'Device session revoked';
-          await triggerForceLogout(reason);
-        }
-        return;
-      }
-
+      // Notifications are informational only. Real revokes/force-logouts are
+      // enforced by the 2s session ping (401 → login screen) — kicking from
+      // here caused an infinite logout loop on stale unread notices.
       for (const n of fresh) {
         shownRef.current.add(n.id);
-        showToast(n.title, n.body || undefined, 'success');
+        if (n.type === 'device_approved') {
+          showToast(n.title, n.body || undefined, 'success');
+        }
       }
       await api.markNotificationsRead(fresh.map(n => n.id));
     } catch {

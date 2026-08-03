@@ -1,0 +1,17 @@
+<svg width="100%" viewBox="0 0 200 200" role="img">
+  <title>Chapp Concept 3 - Enterprise Message Icon</title>
+  <desc>Ultra-clean flat enterprise version with message bubble</desc>
+  
+  <!-- Perfect circular background -->
+  <circle cx="100" cy="100" r="95" fill="#5856D6"/>
+  
+  <!-- Clean message bubble - enterprise grade -->
+  <g transform="translate(100, 100)">
+    <!-- Main bubble shape -->
+    <path d="M -40 -30 L 40 -30 Q 48 -30 48 -22 L 48 24 Q 48 32 40 32 L -15 32 L -32 46 L -18 32 L -40 32 Q -48 32 -48 24 L -48 -22 Q -48 -30 -40 -30 Z" fill="white"/>
+    
+    <!-- Clear message lines -->
+    <line x1="-32" y1="4" x2="28" y2="4" stroke="#5856D6" stroke-width="2.2" stroke-linecap="round"/>
+    <line x1="-32" y1="16" x2="14" y2="16" stroke="#5856D6" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+</svg>

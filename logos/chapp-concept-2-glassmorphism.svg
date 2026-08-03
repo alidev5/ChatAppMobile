@@ -1,0 +1,29 @@
+<svg width="100%" viewBox="0 0 200 200" role="img">
+  <title>Chapp Concept 2 - Glassmorphism Message Icon</title>
+  <desc>Premium glassmorphism with gradient, glow, and message bubble</desc>
+  
+  <defs>
+    <linearGradient id="premiumGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#6B5FE8;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#5856D6;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Outer glow ring -->
+  <circle cx="100" cy="100" r="98" fill="none" stroke="url(#premiumGradient)" stroke-width="2" opacity="0.3"/>
+  
+  <!-- Main gradient circle -->
+  <circle cx="100" cy="100" r="95" fill="url(#premiumGradient)"/>
+  
+  <!-- Subtle inner highlight (glass effect) -->
+  <ellipse cx="100" cy="70" rx="50" ry="35" fill="white" opacity="0.08"/>
+  
+  <!-- Premium chat message bubble -->
+  <g transform="translate(100, 100)">
+    <path d="M -38 -28 L 38 -28 Q 45 -28 45 -21 L 45 22 Q 45 29 38 29 L -18 29 L -32 42 L -20 29 L -38 29 Q -45 29 -45 22 L -45 -21 Q -45 -28 -38 -28 Z" fill="white" opacity="0.95"/>
+    
+    <!-- Premium message lines with soft appearance -->
+    <line x1="-30" y1="4" x2="25" y2="4" stroke="#6B5FE8" stroke-width="2.5" stroke-linecap="round" opacity="0.65"/>
+    <line x1="-30" y1="14" x2="12" y2="14" stroke="#6B5FE8" stroke-width="2.5" stroke-linecap="round" opacity="0.65"/>
+  </g>
+</svg>

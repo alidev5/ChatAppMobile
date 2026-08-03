@@ -265,8 +265,17 @@ export function ChatScreen({
     () => messages.filter(m => selectedIds.includes(m.id)),
     [messages, selectedIds]
   );
+  // Computed locally (not from the server flag) so freshly sent messages get
+  // the option immediately; the server still enforces sender + window.
+  const DELETE_FOR_EVERYONE_WINDOW_MS = 48 * 60 * 60 * 1000;
   const canDeleteEveryoneAll =
-    selectedMessages.length > 0 && selectedMessages.every(m => m.canDeleteForEveryone);
+    selectedMessages.length > 0 &&
+    selectedMessages.every(
+      m =>
+        String(m.senderId) === String(user?.id) &&
+        !m.deletedAt &&
+        Date.now() - new Date(m.createdAt).getTime() <= DELETE_FOR_EVERYONE_WINDOW_MS
+    );
   const canEditSingle =
     selectedMessages.length === 1 &&
     String(selectedMessages[0].senderId) === String(user?.id) &&
