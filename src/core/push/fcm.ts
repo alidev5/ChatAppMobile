@@ -1,5 +1,6 @@
 import { AppState, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { api } from '../api/endpoints';
+import { emitFcmToken } from '../socket';
 
 type OpenChat = { conversationId: string; otherUsername: string };
 type RemoteMsg = {
@@ -11,6 +12,7 @@ let onOpenChat: ((chat: OpenChat) => void) | null = null;
 let listenersAttached = false;
 let activeConversationId: string | null = null;
 let lastUploadedToken: string | null = null;
+let registerInFlight: Promise<void> | null = null;
 
 export function setPushOpenHandler(fn: ((chat: OpenChat) => void) | null) {
   onOpenChat = fn;
@@ -20,7 +22,15 @@ export function setActiveConversationForPush(conversationId: string | null) {
   activeConversationId = conversationId;
 }
 
+export function flushPushTokenToSocket() {
+  if (lastUploadedToken) emitFcmToken(lastUploadedToken);
+}
+
 function firebaseAvailable(): boolean {
+  const mods = NativeModules as Record<string, unknown>;
+  if (mods.NativeRNFBTurboApp || mods.RNFBAppModule || mods.RNFBMessagingModule) {
+    return true;
+  }
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require('@react-native-firebase/app');
@@ -51,7 +61,10 @@ async function requestNotifyPermission(): Promise<void> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const messaging = require('@react-native-firebase/messaging').default;
-    await messaging().requestPermission();
+    await Promise.race([
+      messaging().requestPermission(),
+      new Promise(resolve => setTimeout(resolve, 8000)),
+    ]);
   } catch {
     // fall through to the Android 13 prompt
   }
@@ -64,59 +77,82 @@ async function requestNotifyPermission(): Promise<void> {
   }
 }
 
-export function showRemotePush(remote: RemoteMsg) {
-  showLocalPush(remote);
+async function uploadToken(token: string): Promise<void> {
+  await api.registerFcmToken(token);
+  lastUploadedToken = token;
+  emitFcmToken(token);
 }
 
-export async function registerPushToken(): Promise<void> {
-  if (!firebaseAvailable()) {
-    console.warn('[fcm] native Firebase is not in this APK');
-    return;
-  }
-  try {
-    await requestNotifyPermission();
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const messaging = require('@react-native-firebase/messaging').default;
-    try {
-      await messaging().registerDeviceForRemoteMessages();
-    } catch {
-      // iOS-oriented; Android is usually already registered.
-    }
-    const token = await messaging().getToken();
-    if (!token) {
-      console.warn('[fcm] getToken returned empty');
-      return;
-    }
-    if (token !== lastUploadedToken) {
-      await api.registerFcmToken(token);
-      lastUploadedToken = token;
-    }
-    if (listenersAttached) return;
-    listenersAttached = true;
-    messaging().onTokenRefresh((next: string) => {
-      lastUploadedToken = null;
-      api.registerFcmToken(next).then(() => {
-        lastUploadedToken = next;
-      }).catch(() => {});
-    });
-    messaging().onMessage(async (remote: RemoteMsg) => {
-      showLocalPush(remote);
-    });
-    messaging().onNotificationOpenedApp((remote: RemoteMsg) => {
-      const conversationId = remote?.data?.conversationId;
-      const otherUsername = remote?.data?.otherUsername || 'Chat';
-      if (conversationId && onOpenChat) onOpenChat({ conversationId, otherUsername });
-    });
-    const initial = await messaging().getInitialNotification();
+function attachListeners(messaging: {
+  onTokenRefresh: (fn: (token: string) => void) => void;
+  onMessage: (fn: (remote: RemoteMsg) => void) => void;
+  onNotificationOpenedApp: (fn: (remote: RemoteMsg) => void) => void;
+  getInitialNotification: () => Promise<RemoteMsg | null>;
+}) {
+  if (listenersAttached) return;
+  listenersAttached = true;
+  messaging.onTokenRefresh((next: string) => {
+    lastUploadedToken = null;
+    uploadToken(next).catch(() => {});
+  });
+  messaging.onMessage(async (remote: RemoteMsg) => {
+    showLocalPush(remote);
+  });
+  messaging.onNotificationOpenedApp((remote: RemoteMsg) => {
+    const conversationId = remote?.data?.conversationId;
+    const otherUsername = remote?.data?.otherUsername || 'Chat';
+    if (conversationId && onOpenChat) onOpenChat({ conversationId, otherUsername });
+  });
+  messaging.getInitialNotification().then(initial => {
     if (initial?.data?.conversationId && onOpenChat) {
       onOpenChat({
         conversationId: String(initial.data.conversationId),
         otherUsername: String(initial.data.otherUsername || 'Chat'),
       });
     }
-  } catch (err) {
-    console.warn('[fcm] registerPushToken failed', err);
-  }
+  }).catch(() => {});
+}
+
+export async function registerPushToken(): Promise<void> {
+  if (registerInFlight) return registerInFlight;
+  registerInFlight = (async () => {
+    if (!firebaseAvailable()) {
+      console.warn('[fcm] native Firebase is not in this APK');
+      return;
+    }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const messaging = require('@react-native-firebase/messaging').default;
+      try {
+        await messaging().registerDeviceForRemoteMessages();
+      } catch {
+        // iOS-oriented; Android is usually already registered.
+      }
+      // Permission dialogs can hang on some Androids — never block token upload on them.
+      const token = await Promise.race([
+        messaging().getToken(),
+        new Promise<string>((_, reject) =>
+          setTimeout(() => reject(new Error('getToken timeout')), 15000)
+        ),
+      ]);
+      if (!token) {
+        console.warn('[fcm] getToken returned empty');
+        return;
+      }
+      if (token !== lastUploadedToken) {
+        await uploadToken(token);
+      } else {
+        emitFcmToken(token);
+      }
+      attachListeners(messaging());
+      void requestNotifyPermission();
+    } catch (err) {
+      console.warn('[fcm] registerPushToken failed', err);
+    }
+  })().finally(() => {
+    registerInFlight = null;
+  });
+  return registerInFlight;
 }
 
 export function listenForPushTokenRefresh(): () => void {

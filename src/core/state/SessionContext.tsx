@@ -136,7 +136,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
     void registerPushToken();
-    return listenForPushTokenRefresh();
+    const t1 = setTimeout(() => void registerPushToken(), 2000);
+    const t2 = setTimeout(() => void registerPushToken(), 8000);
+    const stop = listenForPushTokenRefresh();
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      stop();
+    };
   }, [user]);
 
   // Fast session ping on every authenticated screen (Home, Chat, Devices…).

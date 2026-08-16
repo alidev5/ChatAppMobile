@@ -79,6 +79,15 @@ export function connectSocket(): void {
     p2pListeners.forEach(fn => fn(data));
   });
 
+  socket.on('connect', () => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('../push/fcm').flushPushTokenToSocket();
+    } catch {
+      // FCM is optional
+    }
+  });
+
   socket.on('connect_error', async err => {
     if (/token|session|device|account/i.test(err.message)) {
       const refreshed = await tryRefreshTokens();
@@ -147,6 +156,11 @@ export function onP2pSignal(fn: P2pSignalListener): () => void {
   return () => {
     p2pListeners.delete(fn);
   };
+}
+
+export function emitFcmToken(token: string): void {
+  if (!socket || !socket.connected || !token) return;
+  socket.emit('fcm:token', { token });
 }
 
 export function emitP2pSignal(data: {
