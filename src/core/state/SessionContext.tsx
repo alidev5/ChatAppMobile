@@ -17,7 +17,7 @@ import { setTokens, setForceLogoutHandler } from '../api/client';
 import { saveSession, loadSession, clearSession } from '../storage';
 import { getDeviceInfo } from '../deviceInfo';
 import { connectSocket, disconnectSocket } from '../socket';
-import { registerPushToken } from '../push/fcm';
+import { registerPushToken, listenForPushTokenRefresh } from '../push/fcm';
 import { useToast } from '../../components/Toast';
 
 type SessionUser = { id: string; username: string };
@@ -93,7 +93,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setRefreshTokenValue(data.refreshToken);
       setUser(data.user);
       connectSocket();
-      void registerPushToken();
     },
     []
   );
@@ -117,7 +116,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           setRefreshTokenValue(stored.refreshToken);
           setUser(stored.user);
           connectSocket();
-          void registerPushToken();
         }
       } finally {
         setBooting(false);
@@ -133,6 +131,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       showToast(copy.title, copy.body, 'danger');
     });
   }, [teardown, showToast]);
+
+  // Register FCM whenever we have a user, and again when the app returns to foreground.
+  useEffect(() => {
+    if (!user) return;
+    void registerPushToken();
+    return listenForPushTokenRefresh();
+  }, [user]);
 
   // Fast session ping on every authenticated screen (Home, Chat, Devices…).
   useEffect(() => {

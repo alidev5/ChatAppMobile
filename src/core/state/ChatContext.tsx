@@ -149,6 +149,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveConversation = useCallback((conversationId: string | null) => {
     activeConversationId.current = conversationId;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('../push/fcm').setActiveConversationForPush(conversationId);
+    } catch {
+      // FCM is optional
+    }
     if (conversationId) {
       setConversations(prev =>
         prev.map(c => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))

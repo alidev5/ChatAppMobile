@@ -1,12 +1,23 @@
-import { PermissionsAndroid, Platform } from 'react-native';
+import { AppState, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { api } from '../api/endpoints';
 
 type OpenChat = { conversationId: string; otherUsername: string };
+type RemoteMsg = {
+  notification?: { title?: string; body?: string };
+  data?: Record<string, string>;
+};
 
 let onOpenChat: ((chat: OpenChat) => void) | null = null;
+let listenersAttached = false;
+let activeConversationId: string | null = null;
+let lastUploadedToken: string | null = null;
 
 export function setPushOpenHandler(fn: ((chat: OpenChat) => void) | null) {
   onOpenChat = fn;
+}
+
+export function setActiveConversationForPush(conversationId: string | null) {
+  activeConversationId = conversationId;
 }
 
 function firebaseAvailable(): boolean {
@@ -21,7 +32,29 @@ function firebaseAvailable(): boolean {
   }
 }
 
+function showLocalPush(remote: RemoteMsg) {
+  const conversationId = remote?.data?.conversationId || '';
+  if (conversationId && activeConversationId && conversationId === activeConversationId) {
+    return;
+  }
+  const name = remote?.data?.otherUsername || '';
+  const title = remote?.notification?.title || (name ? `@${name}` : 'chapp');
+  const body = remote?.notification?.body || 'New message';
+  try {
+    NativeModules.LocalPush?.show(title, body, conversationId, name || 'Chat');
+  } catch (err) {
+    console.warn('[fcm] local notification failed', err);
+  }
+}
+
 async function requestNotifyPermission(): Promise<void> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const messaging = require('@react-native-firebase/messaging').default;
+    await messaging().requestPermission();
+  } catch {
+    // fall through to the Android 13 prompt
+  }
   if (Platform.OS !== 'android') return;
   if (Number(Platform.Version) < 33) return;
   try {
@@ -29,6 +62,10 @@ async function requestNotifyPermission(): Promise<void> {
   } catch {
     // Token can still register; the OS may hide the tray until the user allows it.
   }
+}
+
+export function showRemotePush(remote: RemoteMsg) {
+  showLocalPush(remote);
 }
 
 export async function registerPushToken(): Promise<void> {
@@ -50,11 +87,22 @@ export async function registerPushToken(): Promise<void> {
       console.warn('[fcm] getToken returned empty');
       return;
     }
-    await api.registerFcmToken(token);
+    if (token !== lastUploadedToken) {
+      await api.registerFcmToken(token);
+      lastUploadedToken = token;
+    }
+    if (listenersAttached) return;
+    listenersAttached = true;
     messaging().onTokenRefresh((next: string) => {
-      api.registerFcmToken(next).catch(() => {});
+      lastUploadedToken = null;
+      api.registerFcmToken(next).then(() => {
+        lastUploadedToken = next;
+      }).catch(() => {});
     });
-    messaging().onNotificationOpenedApp((remote: { data?: Record<string, string> }) => {
+    messaging().onMessage(async (remote: RemoteMsg) => {
+      showLocalPush(remote);
+    });
+    messaging().onNotificationOpenedApp((remote: RemoteMsg) => {
       const conversationId = remote?.data?.conversationId;
       const otherUsername = remote?.data?.otherUsername || 'Chat';
       if (conversationId && onOpenChat) onOpenChat({ conversationId, otherUsername });
@@ -69,4 +117,11 @@ export async function registerPushToken(): Promise<void> {
   } catch (err) {
     console.warn('[fcm] registerPushToken failed', err);
   }
+}
+
+export function listenForPushTokenRefresh(): () => void {
+  const sub = AppState.addEventListener('change', state => {
+    if (state === 'active') void registerPushToken();
+  });
+  return () => sub.remove();
 }
