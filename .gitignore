@@ -66,6 +66,9 @@ yarn-error.log
 # testing
 /coverage
 
+# Firebase (download from console; do not commit)
+android/app/google-services.json
+
 # Yarn
 .yarn/*
 !.yarn/patches

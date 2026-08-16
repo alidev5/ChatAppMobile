@@ -21,28 +21,36 @@ function firebaseAvailable(): boolean {
   }
 }
 
-async function requestNotifyPermission(): Promise<boolean> {
-  if (Platform.OS !== 'android') return true;
-  if (Number(Platform.Version) < 33) return true;
+async function requestNotifyPermission(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  if (Number(Platform.Version) < 33) return;
   try {
-    const result = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
-    );
-    return result === PermissionsAndroid.RESULTS.GRANTED;
+    await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
   } catch {
-    return false;
+    // Token can still register; the OS may hide the tray until the user allows it.
   }
 }
 
 export async function registerPushToken(): Promise<void> {
-  if (!firebaseAvailable()) return;
+  if (!firebaseAvailable()) {
+    console.warn('[fcm] native Firebase is not in this APK');
+    return;
+  }
   try {
     await requestNotifyPermission();
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const messaging = require('@react-native-firebase/messaging').default;
-    await messaging().registerDeviceForRemoteMessages();
+    try {
+      await messaging().registerDeviceForRemoteMessages();
+    } catch {
+      // iOS-oriented; Android is usually already registered.
+    }
     const token = await messaging().getToken();
-    if (token) await api.registerFcmToken(token);
+    if (!token) {
+      console.warn('[fcm] getToken returned empty');
+      return;
+    }
+    await api.registerFcmToken(token);
     messaging().onTokenRefresh((next: string) => {
       api.registerFcmToken(next).catch(() => {});
     });
@@ -58,7 +66,7 @@ export async function registerPushToken(): Promise<void> {
         otherUsername: String(initial.data.otherUsername || 'Chat'),
       });
     }
-  } catch {
-    // Native Firebase is optional until google-services.json is added.
+  } catch (err) {
+    console.warn('[fcm] registerPushToken failed', err);
   }
 }
