@@ -178,12 +178,53 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 }
 
 /** Multipart upload; leave Content-Type unset so the boundary is set automatically. */
-export async function uploadFormData<T>(path: string, formData: FormData): Promise<T> {
-  const res = await withAuthRetry(() => rawFormData(path, formData));
-
-  const json = await res.json().catch(() => null);
-  if (!res.ok) {
-    throw new ApiError(res.status, (json && json.error) || `Upload failed (${res.status})`);
+export async function uploadFormData<T>(
+  path: string,
+  formData: FormData,
+  onProgress?: (ratio: number) => void
+): Promise<T> {
+  if (!onProgress) {
+    const res = await withAuthRetry(() => rawFormData(path, formData));
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new ApiError(res.status, (json && json.error) || `Upload failed (${res.status})`);
+    }
+    return json as T;
   }
-  return json as T;
+
+  const send = () =>
+    new Promise<{ status: number; json: T | null }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_URL}${path}`);
+      if (accessToken) xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+      xhr.upload.onprogress = ev => {
+        if (ev.lengthComputable && ev.total > 0) onProgress(ev.loaded / ev.total);
+      };
+      xhr.onload = () => {
+        let json: T | null = null;
+        try {
+          json = JSON.parse(xhr.responseText) as T;
+        } catch {
+          json = null;
+        }
+        resolve({ status: xhr.status, json });
+      };
+      xhr.onerror = () => reject(new Error('Upload failed'));
+      xhr.send(formData);
+    });
+
+  let result = await send();
+  if (result.status === 401) {
+    const refreshed = await tryRefreshTokens();
+    if (!refreshed) {
+      await triggerForceLogout('Session expired');
+      throw new ApiError(401, 'Session expired');
+    }
+    result = await send();
+  }
+  if (result.status < 200 || result.status >= 300) {
+    const errJson = result.json as { error?: string } | null;
+    throw new ApiError(result.status, (errJson && errJson.error) || `Upload failed (${result.status})`);
+  }
+  return result.json as T;
 }

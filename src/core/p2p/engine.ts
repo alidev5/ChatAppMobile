@@ -332,13 +332,23 @@ export async function startP2pSend(opts: {
   fileName: string;
   mime: string;
   size: number;
+  transferId?: string;
 }): Promise<void> {
   if (opts.size > P2P_MAX_BYTES) {
     throw new Error('File is over 100MB');
   }
   if (session) throw new Error('A direct transfer is already in progress');
 
-  const transferId = `p2p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const transferId =
+    opts.transferId || `p2p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  handlers?.onProgress({
+    transferId,
+    conversationId: opts.conversationId,
+    fileName: opts.fileName,
+    sent: 0,
+    total: opts.size || 1,
+    direction: 'send',
+  });
   emitP2pSignal({
     conversationId: opts.conversationId,
     transferId,

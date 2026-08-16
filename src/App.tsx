@@ -1,12 +1,13 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ActivityIndicator, StatusBar, View } from 'react-native';
 import { registerGlobals } from 'react-native-webrtc';
-import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from './core/state/SessionContext';
 import { ChatProvider } from './core/state/ChatContext';
 import { P2pProvider } from './core/p2p/P2pContext';
+import { setPushOpenHandler } from './core/push/fcm';
 import { ToastProvider } from './components/Toast';
 import { LoginScreen } from './auth/LoginScreen';
 import { SignupScreen } from './auth/SignupScreen';
@@ -41,6 +42,7 @@ export type RootStackParamList = {
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const navTheme = {
   ...DefaultTheme,
@@ -111,6 +113,15 @@ function Router() {
 }
 
 export default function App() {
+  useEffect(() => {
+    setPushOpenHandler(chat => {
+      if (navigationRef.isReady()) {
+        navigationRef.navigate('Chat', chat);
+      }
+    });
+    return () => setPushOpenHandler(null);
+  }, []);
+
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
@@ -118,7 +129,7 @@ export default function App() {
         <SessionProvider>
           <ChatProvider>
             <P2pProvider>
-              <NavigationContainer theme={navTheme}>
+              <NavigationContainer ref={navigationRef} theme={navTheme}>
                 <Router />
               </NavigationContainer>
             </P2pProvider>

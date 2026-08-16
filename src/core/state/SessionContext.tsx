@@ -17,6 +17,7 @@ import { setTokens, setForceLogoutHandler } from '../api/client';
 import { saveSession, loadSession, clearSession } from '../storage';
 import { getDeviceInfo } from '../deviceInfo';
 import { connectSocket, disconnectSocket } from '../socket';
+import { registerPushToken } from '../push/fcm';
 import { useToast } from '../../components/Toast';
 
 type SessionUser = { id: string; username: string };
@@ -92,6 +93,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setRefreshTokenValue(data.refreshToken);
       setUser(data.user);
       connectSocket();
+      void registerPushToken();
     },
     []
   );
@@ -115,6 +117,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           setRefreshTokenValue(stored.refreshToken);
           setUser(stored.user);
           connectSocket();
+          void registerPushToken();
         }
       } finally {
         setBooting(false);

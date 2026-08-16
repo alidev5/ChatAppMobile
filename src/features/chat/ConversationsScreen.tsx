@@ -4,6 +4,7 @@ import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { api } from '../../core/api/endpoints';
 import { isSocketConnected } from '../../core/socket';
+import { listTickColor, statusTicks } from '../../core/chat/ticks';
 import { Avatar, EmptyState } from '../../components/ui';
 import { ChatIcon } from '../../components/icons';
 import { colors, radius, spacing, typography } from '../../theme';
@@ -23,14 +24,12 @@ function formatTime(iso: string | null): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-function previewText(
-  item: ConversationSummary,
-  myId: string | undefined
-): string {
+function previewText(item: ConversationSummary, myId: string | undefined): string {
   const lm = item.lastMessage;
   if (!lm) return 'Say hello!';
-  const prefix = String(lm.senderId) === String(myId) ? 'You: ' : '';
+  const prefix = String(lm.senderId) === String(myId) ? '' : '';
   if (lm.type === 'image') return `${prefix}${lm.mediaName || 'Photo'}`;
+  if (lm.type === 'video') return `${prefix}${lm.mediaName || 'Video'}`;
   if (lm.type === 'file') return `${prefix}${lm.mediaName || 'File'}`;
   return `${prefix}${lm.content || ''}`;
 }
@@ -49,7 +48,6 @@ export function ConversationsScreen({
     refreshConversations().catch(() => {});
   }, [refreshConversations]);
 
-  // Poll conversation previews when socket is down.
   useEffect(() => {
     const interval = setInterval(() => {
       if (!isSocketConnected()) {
@@ -59,7 +57,6 @@ export function ConversationsScreen({
     return () => clearInterval(interval);
   }, [refreshConversations]);
 
-  // Poll presence for users currently listed in conversations.
   useEffect(() => {
     let cancelled = false;
     const names = conversations
@@ -120,6 +117,9 @@ export function ConversationsScreen({
       renderItem={({ item }) => {
         const name = item.otherUsername || '?';
         const isOnline = !!(item.otherUsername && onlineByUser[item.otherUsername]);
+        const unread = item.unreadCount || 0;
+        const mine = !!(item.lastMessage && String(item.lastMessage.senderId) === String(user?.id));
+        const ticks = mine ? statusTicks(item.lastMessage?.status, false, false) : '';
         return (
           <Pressable
             onPress={() => onOpenConversation(item)}
@@ -134,16 +134,32 @@ export function ConversationsScreen({
             </View>
             <View style={styles.rowBody}>
               <View style={styles.rowTop}>
-                <Text style={styles.rowName} numberOfLines={1}>
+                <Text
+                  style={[styles.rowName, unread > 0 && styles.rowNameUnread]}
+                  numberOfLines={1}>
                   {item.otherUsername}
                 </Text>
-                <Text style={styles.rowTime}>
+                <Text style={[styles.rowTime, unread > 0 && styles.rowTimeUnread]}>
                   {formatTime(item.lastMessage ? item.lastMessage.createdAt : item.lastMessageAt)}
                 </Text>
               </View>
-              <Text style={styles.rowPreview} numberOfLines={1}>
-                {previewText(item, user?.id)}
-              </Text>
+              <View style={styles.rowBottom}>
+                {ticks ? (
+                  <Text style={[styles.ticks, { color: listTickColor(item.lastMessage?.status) }]}>
+                    {ticks}
+                  </Text>
+                ) : null}
+                <Text
+                  style={[styles.rowPreview, unread > 0 && styles.rowPreviewUnread]}
+                  numberOfLines={1}>
+                  {previewText(item, user?.id)}
+                </Text>
+                {unread > 0 ? (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{unread > 99 ? '99+' : String(unread)}</Text>
+                  </View>
+                ) : null}
+              </View>
             </View>
           </Pressable>
         );
@@ -200,10 +216,46 @@ const styles = StyleSheet.create({
     flex: 1,
     marginRight: spacing.sm,
   },
+  rowNameUnread: {
+    fontWeight: '800',
+  },
   rowTime: {
     ...typography.small,
   },
+  rowTimeUnread: {
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  rowBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  ticks: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginRight: 2,
+  },
   rowPreview: {
     ...typography.caption,
+    flex: 1,
+  },
+  rowPreviewUnread: {
+    color: colors.textPrimary,
+    fontWeight: '600',
+  },
+  badge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '800',
   },
 });

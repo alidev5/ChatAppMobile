@@ -36,6 +36,15 @@ function safeName(name: string) {
   return String(name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
 }
 
+export function isVisualMedia(message: {
+  type?: string;
+  mediaMimeType?: string | null;
+}): boolean {
+  if (message.type === 'image' || message.type === 'video') return true;
+  const mime = message.mediaMimeType || '';
+  return mime.startsWith('image/') || mime.startsWith('video/');
+}
+
 function isRemoteHttp(uri: string): boolean {
   return /^https?:\/\//i.test(uri);
 }
@@ -76,7 +85,8 @@ export function MediaViewer({
 }) {
   const [videoError, setVideoError] = useState(false);
   const uri = message ? mediaUri(message) : null;
-  const isVideo = message?.type === 'video';
+  const isVideo =
+    message?.type === 'video' || (message?.mediaMimeType || '').startsWith('video/');
 
   useEffect(() => {
     setVideoError(false);

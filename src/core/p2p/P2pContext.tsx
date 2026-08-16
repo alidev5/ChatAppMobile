@@ -41,7 +41,7 @@ const P2pContext = createContext<P2pContextValue | null>(null);
 
 export function P2pProvider({ children }: { children: React.ReactNode }) {
   const { user } = useSession();
-  const { conversations, recordP2pFile } = useChat();
+  const { conversations, recordP2pFile, applyTransferProgress, beginP2pReceive } = useChat();
   const { showToast } = useToast();
   const [incoming, setIncoming] = useState<P2pIncoming | null>(null);
   const [progress, setProgress] = useState<P2pProgress | null>(null);
@@ -57,7 +57,10 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
     setP2pHandlers({
       onIncoming: req => setIncoming(req),
       onIncomingCleared: () => setIncoming(null),
-      onProgress: p => setProgress(p),
+      onProgress: p => {
+        setProgress(p);
+        applyTransferProgress(p);
+      },
       onComplete: info => {
         setProgress(null);
         void recordP2pFile(info).catch(() => {
@@ -88,7 +91,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       unsub();
       setP2pHandlers(null);
     };
-  }, [user, recordP2pFile, showToast]);
+  }, [user, recordP2pFile, showToast, applyTransferProgress]);
 
   const sendDirect = useCallback(
     async (opts: {
@@ -159,7 +162,9 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
               </Pressable>
               <Pressable
                 onPress={() => {
+                  const req = incoming;
                   void acceptIncomingEngine();
+                  if (req) beginP2pReceive(req);
                 }}
                 style={({ pressed }) => [styles.btn, styles.btnPrimary, pressed && { opacity: 0.85 }]}>
                 <Text style={styles.btnPrimaryText}>Accept</Text>

@@ -25,7 +25,7 @@ import {
   sendMessage,
 } from '../socket';
 import { useSession } from './SessionContext';
-import { getP2pLocalUri, rememberP2pFile } from '../p2p/engine';
+import { getP2pLocalUri, rememberP2pFile, startP2pSend } from '../p2p/engine';
 import { p2pMediaUrl, p2pTransferIdFromUrl } from '../p2p/types';
 
 export type LocalMessage = ChatMessage & {
@@ -33,6 +33,7 @@ export type LocalMessage = ChatMessage & {
   failed?: boolean;
   localUri?: string | null;
   uploading?: boolean;
+  uploadProgress?: number;
 };
 
 type LocalMediaInput = {
@@ -50,6 +51,7 @@ type ChatContextValue = {
   loadOlderMessages: (conversationId: string) => Promise<boolean>;
   send: (conversationId: string, content: string) => Promise<void>;
   sendLocalMedia: (conversationId: string, media: LocalMediaInput) => Promise<void>;
+  sendDirectMedia: (conversationId: string, media: LocalMediaInput & { size: number }) => Promise<void>;
   recordP2pFile: (info: {
     conversationId: string;
     transferId: string;
@@ -59,6 +61,21 @@ type ChatContextValue = {
     localUri: string;
     direction: 'send' | 'receive';
   }) => Promise<void>;
+  beginP2pReceive: (info: {
+    conversationId: string;
+    transferId: string;
+    fileName: string;
+    mime: string;
+    size: number;
+    fromUserId: string;
+  }) => void;
+  applyTransferProgress: (p: {
+    conversationId: string;
+    transferId: string;
+    sent: number;
+    total: number;
+  }) => void;
+  setActiveConversation: (conversationId: string | null) => void;
   retry: (conversationId: string, clientMsgId: string) => Promise<void>;
   acknowledgeMessages: (conversationId: string, messages: LocalMessage[]) => void;
   editMessage: (conversationId: string, messageId: string, content: string) => Promise<void>;
@@ -128,6 +145,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   messagesRef.current = messagesByConv;
   const deliveredSent = useRef(new Set<string>());
   const seenSent = useRef(new Set<string>());
+  const activeConversationId = useRef<string | null>(null);
+
+  const setActiveConversation = useCallback((conversationId: string | null) => {
+    activeConversationId.current = conversationId;
+    if (conversationId) {
+      setConversations(prev =>
+        prev.map(c => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
+      );
+    }
+  }, []);
 
   const refreshConversations = useCallback(async () => {
     if (!user) return;
@@ -190,7 +217,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           [String(message.conversationId)]: list.map(m =>
             m.clientMsgId === message.clientMsgId
-              ? { ...message, pending: false, failed: false, uploading: false }
+              ? { ...message, pending: false, failed: false, uploading: false, localUri: m.localUri }
+              : m
+          ),
+        };
+      }
+      if (message.mediaUrl && list.some(m => m.mediaUrl === message.mediaUrl)) {
+        return {
+          ...prev,
+          [String(message.conversationId)]: list.map(m =>
+            m.mediaUrl === message.mediaUrl
+              ? { ...message, pending: false, failed: false, uploading: false, localUri: m.localUri }
               : m
           ),
         };
@@ -214,14 +251,50 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
       return changed ? next : prev;
     });
+    setConversations(prev =>
+      prev.map(c =>
+        c.lastMessage && String(c.lastMessage.id) === String(messageId)
+          ? { ...c, lastMessage: { ...c.lastMessage, status } }
+          : c
+      )
+    );
   }, []);
 
   useEffect(() => {
     if (!user) return;
     const unsubMsg = onNewMessage(message => {
       upsertIncoming(message);
-      refreshConversations().catch(() => {});
-      if (String(message.senderId) !== String(user.id) && message.id) {
+      const convId = String(message.conversationId);
+      const fromOther = String(message.senderId) !== String(user.id);
+      setConversations(prev => {
+        const existing = prev.find(c => c.id === convId);
+        const lastMessage = {
+          id: message.id,
+          type: message.type,
+          content: message.content,
+          mediaUrl: message.mediaUrl,
+          mediaName: message.mediaName,
+          senderId: message.senderId,
+          createdAt: message.createdAt,
+          status: message.status,
+        };
+        const bumpUnread =
+          fromOther && activeConversationId.current !== convId ? 1 : 0;
+        if (!existing) {
+          refreshConversations().catch(() => {});
+          return prev;
+        }
+        return [
+          {
+            ...existing,
+            lastMessageAt: message.createdAt,
+            lastMessage,
+            unreadCount: (existing.unreadCount || 0) + bumpUnread,
+          },
+          ...prev.filter(c => c.id !== convId),
+        ];
+      });
+      if (fromOther && message.id) {
         if (!deliveredSent.current.has(message.id)) {
           deliveredSent.current.add(message.id);
           emitDelivered(message.id);
@@ -264,13 +337,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (unseenIds.length === 0) return;
       for (const id of unseenIds) seenSent.current.add(id);
       emitSeen({ conversationId, messageIds: unseenIds });
-      // Optimistic local update for recipient view; sender gets status via poll/socket.
       setMessagesByConv(prev => ({
         ...prev,
         [conversationId]: (prev[conversationId] || []).map(m =>
           unseenIds.includes(m.id) ? { ...m, status: 'seen' as MessageStatus } : m
         ),
       }));
+      setConversations(prev =>
+        prev.map(c => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
+      );
     },
     [user]
   );
@@ -357,7 +432,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             name: media.mediaName,
             type: media.mediaMimeType,
           },
-          conversationId
+          conversationId,
+          ratio => {
+            setMessagesByConv(prev => ({
+              ...prev,
+              [conversationId]: (prev[conversationId] || []).map(m =>
+                m.clientMsgId === clientMsgId
+                  ? { ...m, uploadProgress: ratio, uploading: true, pending: true }
+                  : m
+              ),
+            }));
+          }
         );
         const type =
           (uploaded.mediaKind as MessageType) ||
@@ -419,6 +504,113 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [user, uploadAndDeliver]
   );
 
+  const applyTransferProgress = useCallback(
+    (p: { conversationId: string; transferId: string; sent: number; total: number }) => {
+      const mediaUrl = p2pMediaUrl(p.transferId);
+      const ratio = p.total > 0 ? Math.min(1, p.sent / p.total) : 0;
+      setMessagesByConv(prev => ({
+        ...prev,
+        [p.conversationId]: (prev[p.conversationId] || []).map(m =>
+          m.mediaUrl === mediaUrl
+            ? { ...m, uploading: true, pending: true, uploadProgress: ratio, failed: false }
+            : m
+        ),
+      }));
+    },
+    []
+  );
+
+  const beginP2pReceive = useCallback(
+    (info: {
+      conversationId: string;
+      transferId: string;
+      fileName: string;
+      mime: string;
+      size: number;
+      fromUserId: string;
+    }) => {
+      const mediaUrl = p2pMediaUrl(info.transferId);
+      const type = mediaTypeFromMime(info.mime);
+      setMessagesByConv(prev => {
+        const list = prev[info.conversationId] || [];
+        if (list.some(m => m.mediaUrl === mediaUrl)) return prev;
+        const placeholder: LocalMessage = {
+          id: `recv_${info.transferId}`,
+          conversationId: info.conversationId,
+          senderId: info.fromUserId,
+          type,
+          content: null,
+          mediaUrl,
+          mediaName: info.fileName,
+          mediaMimeType: info.mime,
+          status: 'delivered',
+          clientMsgId: `recv_${info.transferId}`,
+          createdAt: new Date().toISOString(),
+          pending: true,
+          uploading: true,
+          uploadProgress: 0,
+        };
+        return { ...prev, [info.conversationId]: [...list, placeholder] };
+      });
+    },
+    []
+  );
+
+  const sendDirectMedia = useCallback(
+    async (conversationId: string, media: LocalMediaInput & { size: number }) => {
+      if (!user) return;
+      if (!isSocketConnected()) {
+        throw new Error('Both of you need to be online for a direct send');
+      }
+      const transferId = `p2p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const clientMsgId = randomClientId();
+      const type = mediaTypeFromMime(media.mediaMimeType);
+      const mediaUrl = p2pMediaUrl(transferId);
+      const optimistic: LocalMessage = {
+        id: clientMsgId,
+        conversationId,
+        senderId: user.id,
+        type,
+        content: null,
+        mediaUrl,
+        mediaName: media.mediaName,
+        mediaMimeType: media.mediaMimeType,
+        status: 'sent',
+        clientMsgId,
+        createdAt: new Date().toISOString(),
+        pending: true,
+        uploading: true,
+        uploadProgress: 0,
+        localUri: media.localUri,
+      };
+      setMessagesByConv(prev => ({
+        ...prev,
+        [conversationId]: [...(prev[conversationId] || []), optimistic],
+      }));
+      try {
+        await startP2pSend({
+          conversationId,
+          transferId,
+          localUri: media.localUri,
+          fileName: media.mediaName,
+          mime: media.mediaMimeType,
+          size: media.size,
+        });
+      } catch (err) {
+        setMessagesByConv(prev => ({
+          ...prev,
+          [conversationId]: (prev[conversationId] || []).map(m =>
+            m.clientMsgId === clientMsgId
+              ? { ...m, pending: false, failed: true, uploading: false }
+              : m
+          ),
+        }));
+        throw err;
+      }
+    },
+    [user]
+  );
+
   const recordP2pFile = useCallback(
     async (info: {
       conversationId: string;
@@ -435,39 +627,55 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (info.direction === 'receive') {
         setMessagesByConv(prev => {
           const list = prev[info.conversationId] || [];
-          if (!list.some(m => m.mediaUrl === mediaUrl)) return prev;
-          return {
-            ...prev,
-            [info.conversationId]: list.map(m =>
-              m.mediaUrl === mediaUrl ? { ...m, localUri: info.localUri } : m
-            ),
-          };
+          const patched = list.map(m =>
+            m.mediaUrl === mediaUrl
+              ? { ...m, localUri: info.localUri, uploading: false, pending: false, uploadProgress: 1 }
+              : m
+          );
+          if (list.some(m => m.mediaUrl === mediaUrl)) {
+            return { ...prev, [info.conversationId]: patched };
+          }
+          return prev;
         });
         return;
       }
 
       if (!user) return;
-      const clientMsgId = randomClientId();
+      const existing = (messagesRef.current[info.conversationId] || []).find(
+        m => m.mediaUrl === mediaUrl
+      );
+      const clientMsgId = existing?.clientMsgId || randomClientId();
       const type = mediaTypeFromMime(info.mime);
-      const optimistic: LocalMessage = {
-        id: clientMsgId,
-        conversationId: info.conversationId,
-        senderId: user.id,
-        type,
-        content: null,
-        mediaUrl,
-        mediaName: info.fileName,
-        mediaMimeType: info.mime,
-        status: 'sent',
-        clientMsgId,
-        createdAt: new Date().toISOString(),
-        pending: true,
-        localUri: info.localUri,
-      };
-      setMessagesByConv(prev => ({
-        ...prev,
-        [info.conversationId]: [...(prev[info.conversationId] || []), optimistic],
-      }));
+      if (!existing) {
+        const optimistic: LocalMessage = {
+          id: clientMsgId,
+          conversationId: info.conversationId,
+          senderId: user.id,
+          type,
+          content: null,
+          mediaUrl,
+          mediaName: info.fileName,
+          mediaMimeType: info.mime,
+          status: 'sent',
+          clientMsgId,
+          createdAt: new Date().toISOString(),
+          pending: true,
+          localUri: info.localUri,
+        };
+        setMessagesByConv(prev => ({
+          ...prev,
+          [info.conversationId]: [...(prev[info.conversationId] || []), optimistic],
+        }));
+      } else {
+        setMessagesByConv(prev => ({
+          ...prev,
+          [info.conversationId]: (prev[info.conversationId] || []).map(m =>
+            m.mediaUrl === mediaUrl
+              ? { ...m, localUri: info.localUri, uploading: false, uploadProgress: 1 }
+              : m
+          ),
+        }));
+      }
       await deliver(info.conversationId, {
         type,
         content: null,
@@ -592,7 +800,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       loadOlderMessages,
       send,
       sendLocalMedia,
+      sendDirectMedia,
       recordP2pFile,
+      beginP2pReceive,
+      applyTransferProgress,
+      setActiveConversation,
       retry,
       acknowledgeMessages,
       editMessage,
@@ -608,7 +820,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       loadOlderMessages,
       send,
       sendLocalMedia,
+      sendDirectMedia,
       recordP2pFile,
+      beginP2pReceive,
+      applyTransferProgress,
+      setActiveConversation,
       retry,
       acknowledgeMessages,
       editMessage,

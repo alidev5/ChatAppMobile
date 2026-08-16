@@ -25,8 +25,8 @@ import {
 } from '@react-native-documents/picker';
 import { useChat, LocalMessage } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
-import { useP2p } from '../../core/p2p/P2pContext';
 import { p2pTransferIdFromUrl } from '../../core/p2p/types';
+import { statusTicks } from '../../core/chat/ticks';
 import { api, ChatMessage } from '../../core/api/endpoints';
 import {
   isSocketConnected,
@@ -36,7 +36,7 @@ import {
 import { Avatar } from '../../components/ui';
 import { ChevronLeftIcon, MoreIcon, PlusIcon, SendIcon } from '../../components/icons';
 import { colors, radius, spacing } from '../../theme';
-import { MediaViewer, OpeningOverlay, openDocument } from './MediaViewer';
+import { MediaViewer, OpeningOverlay, openDocument, isVisualMedia } from './MediaViewer';
 
 function formatClock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -67,18 +67,28 @@ function formatLastSeen(iso: string | null): string {
   return `last seen ${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 }
 
-function statusTicks(status: LocalMessage['status'], pending?: boolean, failed?: boolean): string {
-  if (failed || pending) return '';
-  if (status === 'seen') return '✓✓';
-  if (status === 'delivered') return '✓✓';
-  return '✓';
-}
-
 function mediaUri(message: LocalMessage): string | null {
   if (message.localUri) return message.localUri;
   const url = message.mediaUrl;
   if (url && !url.startsWith('p2p:')) return url;
   return null;
+}
+
+function ProgressLine({
+  ratio,
+  color,
+  trackColor,
+}: {
+  ratio?: number;
+  color?: string;
+  trackColor?: string;
+}) {
+  const pct = Math.max(0, Math.min(100, Math.round((ratio || 0) * 100)));
+  return (
+    <View style={[styles.progressTrack, trackColor ? { backgroundColor: trackColor } : null]}>
+      <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: color || '#fff' }]} />
+    </View>
+  );
 }
 
 /** Requests CAMERA on Android; iOS handles the prompt automatically via Info.plist. */
@@ -137,11 +147,12 @@ function MediaThumb({
   onOpen: () => void;
 }) {
   const uri = mediaUri(message);
-  const isVideo = message.type === 'video';
+  const isVideo = message.type === 'video' || (message.mediaMimeType || '').startsWith('video/');
   const showSpinner = !!(message.pending || message.uploading);
   const showRetry = !!message.failed;
+  const ratio = message.uploadProgress;
 
-  if (!uri) return null;
+  if (!uri && !showSpinner && !showRetry) return null;
 
   return (
     <Pressable
@@ -150,10 +161,11 @@ function MediaThumb({
           onRetry();
           return;
         }
+        if (showSpinner) return;
         onOpen();
       }}
       style={styles.mediaWrap}>
-      <Image source={{ uri }} style={styles.mediaImage} resizeMode="cover" />
+      {uri ? <Image source={{ uri }} style={styles.mediaImage} resizeMode="cover" /> : <View style={styles.mediaImage} />}
       {isVideo && !showSpinner && !showRetry ? (
         <View style={styles.playOverlay} pointerEvents="none">
           <View style={styles.playCircle}>
@@ -163,7 +175,8 @@ function MediaThumb({
       ) : null}
       {showSpinner ? (
         <View style={styles.mediaOverlay}>
-          <ActivityIndicator size="large" color="#fff" />
+          <Text style={styles.progressPct}>{Math.round((ratio || 0) * 100)}%</Text>
+          <ProgressLine ratio={ratio} />
         </View>
       ) : null}
       {showRetry ? (
@@ -206,11 +219,16 @@ function FileChip({
           {message.mediaName || 'File'}
         </Text>
         {message.pending || message.uploading ? (
-          <ActivityIndicator
-            size="small"
-            color={isMine ? '#fff' : colors.primary}
-            style={{ marginTop: 6, alignSelf: 'flex-start' }}
-          />
+          <View style={{ marginTop: 8 }}>
+            <Text style={isMine ? styles.directLabelMine : styles.directLabelTheirs}>
+              {Math.round((message.uploadProgress || 0) * 100)}%
+            </Text>
+            <ProgressLine
+              ratio={message.uploadProgress}
+              color={isMine ? '#fff' : colors.primary}
+              trackColor={isMine ? 'rgba(255,255,255,0.35)' : colors.primarySoft}
+            />
+          </View>
         ) : p2pTransferIdFromUrl(message.mediaUrl) ? (
           <Text style={isMine ? styles.directLabelMine : styles.directLabelTheirs}>Sent directly</Text>
         ) : null}
@@ -242,8 +260,9 @@ export function ChatScreen({
     deleteMessage,
     hideMessages,
     clearConversation,
+    sendDirectMedia,
+    setActiveConversation,
   } = useChat();
-  const { sendDirect } = useP2p();
   const [draft, setDraft] = useState('');
   const [sendError, setSendError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -291,6 +310,11 @@ export function ChatScreen({
     String(selectedMessages[0].senderId) === String(user?.id) &&
     selectedMessages[0].type === 'text' &&
     !selectedMessages[0].deletedAt;
+
+  useEffect(() => {
+    setActiveConversation(conversationId);
+    return () => setActiveConversation(null);
+  }, [conversationId, setActiveConversation]);
 
   useEffect(() => {
     loadMessages(conversationId).catch(() => {});
@@ -518,11 +542,11 @@ export function ChatScreen({
       });
       const uri = local && local.status === 'success' ? local.localUri : doc.uri;
       if (!uri) return;
-      await sendDirect({
-        conversationId,
+      await sendDirectMedia(conversationId, {
+        type: 'file',
         localUri: uri,
-        fileName: doc.name || `file_${Date.now()}`,
-        mime: doc.type || 'application/octet-stream',
+        mediaName: doc.name || `file_${Date.now()}`,
+        mediaMimeType: doc.type || 'application/octet-stream',
         size: typeof doc.size === 'number' ? doc.size : 0,
       });
     } catch (err) {
@@ -584,7 +608,12 @@ export function ChatScreen({
   };
 
   const openMediaUrl = (message: LocalMessage) => {
-    if (message.type === 'image' || message.type === 'video') {
+    if (message.pending || message.uploading) return;
+    if (isVisualMedia(message)) {
+      if (!mediaUri(message)) {
+        setSendError('File is not on this phone yet');
+        return;
+      }
       setViewerMessage(message);
       return;
     }
@@ -769,8 +798,13 @@ export function ChatScreen({
             const tickColor =
               message.status === 'seen' ? '#53BDEB' : 'rgba(255,255,255,0.75)';
             const isDeleted = !!message.deletedAt;
-            const isMediaVisual = !isDeleted && (message.type === 'image' || message.type === 'video');
-            const fileUri = mediaUri(message);
+            const isMediaVisual =
+              !isDeleted &&
+              (message.type === 'image' ||
+                message.type === 'video' ||
+                (message.mediaMimeType || '').startsWith('image/') ||
+                (message.mediaMimeType || '').startsWith('video/'));
+            const isFile = !isDeleted && message.type === 'file' && !isMediaVisual;
 
             return (
               <Pressable
@@ -812,7 +846,7 @@ export function ChatScreen({
                       onOpen={() => (selectionMode ? toggleSelect(message.id) : openMediaUrl(message))}
                     />
                   ) : null}
-                  {!isDeleted && message.type === 'file' && fileUri ? (
+                  {!isDeleted && isFile ? (
                     <FileChip
                       message={message}
                       isMine={isMine}
@@ -1256,7 +1290,27 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-end',
+    padding: 12,
+    gap: 8,
+  },
+  progressPct: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    overflow: 'hidden',
+    width: '100%',
+    marginTop: 6,
+  },
+  progressFill: {
+    height: 4,
+    backgroundColor: '#fff',
   },
   playOverlay: {
     ...StyleSheet.absoluteFill,

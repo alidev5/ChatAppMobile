@@ -34,8 +34,10 @@ export type ConversationSummary = {
   id: string;
   otherUsername: string | null;
   otherUserId?: string | null;
+  unreadCount?: number;
   lastMessageAt: string | null;
   lastMessage: {
+    id?: string;
     type?: MessageType;
     content: string | null;
     mediaUrl?: string | null;
@@ -250,7 +252,8 @@ export const api = {
       name: string;
       type: string;
     },
-    conversationId?: string
+    conversationId?: string,
+    onProgress?: (ratio: number) => void
   ) => {
     const form = new FormData();
     form.append('file', {
@@ -259,7 +262,11 @@ export const api = {
       type: file.type,
     } as unknown as Blob);
     if (conversationId) form.append('conversationId', conversationId);
-    return uploadFormData<MediaUploadResponse & { mediaKind?: string }>('/media/upload', form);
+    return uploadFormData<MediaUploadResponse & { mediaKind?: string }>(
+      '/media/upload',
+      form,
+      onProgress
+    );
   },
 
   getDevices: () => request<DeviceRecord[]>('GET', '/user/devices'),
@@ -304,4 +311,7 @@ export const api = {
 
   markNotificationsRead: (ids?: string[]) =>
     request<{ ok: boolean }>('POST', '/user/notifications/read', ids ? { ids } : {}),
+
+  registerFcmToken: (token: string) =>
+    request<{ ok: boolean }>('POST', '/user/fcm-token', { token }),
 };
