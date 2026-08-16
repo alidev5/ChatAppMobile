@@ -314,4 +314,7 @@ export const api = {
 
   registerFcmToken: (token: string) =>
     request<{ ok: boolean }>('POST', '/user/fcm-token', { token }),
+
+  reportFcmDebug: (stage: string, error?: string) =>
+    request<{ ok: boolean }>('POST', '/user/fcm-debug', { stage, error: error || '' }),
 };

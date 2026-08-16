@@ -8,15 +8,35 @@ import android.content.Intent
 import android.os.Build
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
+import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.uimanager.ViewManager
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 
 class LocalPushModule(private val reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
 
   override fun getName(): String = "LocalPush"
+
+  @ReactMethod
+  fun getFcmToken(promise: Promise) {
+    try {
+      FirebaseApp.initializeApp(reactContext)
+      FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+        if (!task.isSuccessful || task.result.isNullOrEmpty()) {
+          val msg = task.exception?.message ?: "empty token"
+          promise.reject("fcm", msg, task.exception)
+        } else {
+          promise.resolve(task.result)
+        }
+      }
+    } catch (err: Exception) {
+      promise.reject("fcm", err.message, err)
+    }
+  }
 
   @ReactMethod
   fun show(title: String, body: String, conversationId: String?, otherUsername: String?) {
