@@ -15,6 +15,7 @@ import { HomeScreen } from './HomeScreen';
 import { ChatScreen } from './features/chat/ChatScreen';
 import { DevicesScreen } from './features/devices/DevicesScreen';
 import { BlockedUsersScreen } from './features/blocks/BlockedUsersScreen';
+import { BrandMark } from './components/BrandMark';
 import { colors } from './theme';
 import type { ConversationSummary } from './core/api/endpoints';
 
@@ -51,7 +52,8 @@ function Router() {
 
   if (booting) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background, gap: 16 }}>
+        <BrandMark size={72} />
         <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );

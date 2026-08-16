@@ -1,9 +1,9 @@
 export const colors = {
-  // Brand
-  primary: '#4F46E5',
-  primaryPressed: '#4338CA',
-  primarySoft: '#EEF2FF',
-  primarySoftBorder: '#E0E7FF',
+  // Brand — matches logos/chapp-app-icon.svg
+  primary: '#5856D6',
+  primaryPressed: '#4745C4',
+  primarySoft: '#EEEDFB',
+  primarySoftBorder: '#D8D7F6',
 
   // Neutrals
   background: '#F7F8FC',
@@ -24,7 +24,7 @@ export const colors = {
   dangerSoft: '#FDECEC',
 
   // Chat bubbles
-  bubbleSent: '#4F46E5',
+  bubbleSent: '#5856D6',
   bubbleReceived: '#FFFFFF',
 };
 

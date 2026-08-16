@@ -8,8 +8,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, radius, spacing, typography } from '../theme';
-import { ChatIcon } from '../components/icons';
+import { colors, spacing, typography } from '../theme';
+import { BrandMark } from '../components/BrandMark';
 
 export function AuthLayout({
   title,
@@ -30,10 +30,7 @@ export function AuthLayout({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
           <View style={styles.brandRow}>
-            <View style={styles.logo}>
-              <ChatIcon color="#fff" size={26} />
-            </View>
-            <Text style={styles.brandName}>Pulse</Text>
+            <BrandMark size={48} />
           </View>
 
           <Text style={styles.title}>{title}</Text>
@@ -58,24 +55,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xxl,
   },
   brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     marginBottom: spacing.xxl * 1.25,
-  },
-  logo: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md + 2,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: spacing.md,
-  },
-  brandName: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: colors.textPrimary,
-    letterSpacing: -0.5,
   },
   title: {
     ...typography.title,

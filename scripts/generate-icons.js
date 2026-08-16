@@ -30,6 +30,12 @@ async function main() {
       console.log(`${dir}/${name} (${size}px)`);
     }
   }
+
+  const assets = path.join(__dirname, '..', 'src', 'assets');
+  fs.mkdirSync(assets, { recursive: true });
+  await sharp(svg, { density: 300 }).resize(512, 512).png().toFile(path.join(assets, 'chapp-logo.png'));
+  console.log('src/assets/chapp-logo.png (512px)');
+
   console.log('Done.');
 }
 
