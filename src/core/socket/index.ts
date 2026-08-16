@@ -1,6 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { API_URL } from '../api/config';
-import { getAccessToken, tryRefreshTokens } from '../api/client';
+import { getAccessToken, tryRefreshTokens, triggerForceLogout } from '../api/client';
 import type { ChatMessage, MessageStatus, SendMessagePayload } from '../api/endpoints';
 
 type MessageListener = (message: ChatMessage) => void;
@@ -28,7 +28,7 @@ export function connectSocket(): void {
 
   socket = io(API_URL, {
     auth: { token },
-    transports: ['websocket'],
+    transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionDelayMax: 15000,
   });
@@ -63,13 +63,19 @@ export function connectSocket(): void {
     offlineListeners.forEach(fn => fn(data));
   });
 
+  socket.on('session:kicked', (data: { reason?: string }) => {
+    void triggerForceLogout(data?.reason || 'Session revoked');
+  });
+
   socket.on('connect_error', async err => {
-    if (/token/i.test(err.message)) {
+    if (/token|session|device|account/i.test(err.message)) {
       const refreshed = await tryRefreshTokens();
       if (refreshed && socket) {
         (socket.auth as { token?: string }).token = getAccessToken() || undefined;
         socket.connect();
+        return;
       }
+      await triggerForceLogout(err.message);
     }
   });
 }

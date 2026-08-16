@@ -25,6 +25,6 @@ function resolveHost(): string {
 }
 
 /** Deployed backend used by release builds. */
-const PROD_API_URL = 'https://chat-app-backend-three-xi.vercel.app';
+const PROD_API_URL = 'https://chatappbackend-production-e1d9.up.railway.app';
 
 export const API_URL = __DEV__ ? `http://${resolveHost()}:${API_PORT}` : PROD_API_URL;
