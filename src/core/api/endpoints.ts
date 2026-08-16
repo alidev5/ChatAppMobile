@@ -33,6 +33,7 @@ export type FriendRequestsResponse = {
 export type ConversationSummary = {
   id: string;
   otherUsername: string | null;
+  otherUserId?: string | null;
   lastMessageAt: string | null;
   lastMessage: {
     type?: MessageType;
@@ -214,6 +215,11 @@ export const api = {
     request<{ ok: boolean }>('DELETE', `/friends/${encodeURIComponent(username)}`),
 
   getConversations: () => request<ConversationSummary[]>('GET', '/conversations'),
+
+  getIceServers: () => request<{ iceServers: { urls: string | string[]; username?: string; credential?: string }[] }>(
+    'GET',
+    '/p2p/ice-servers'
+  ),
 
   sendMessageRest: (payload: SendMessagePayload) =>
     request<ChatMessage>('POST', '/messages', payload),

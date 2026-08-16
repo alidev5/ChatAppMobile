@@ -11,6 +11,13 @@ type StatusListener = (data: {
 }) => void;
 type TypingListener = (data: { conversationId: string; userId: string }) => void;
 type PresenceListener = (data: { userId: string; lastSeenAt?: string | null }) => void;
+type P2pSignalListener = (data: {
+  conversationId: string;
+  transferId: string;
+  type: string;
+  payload?: unknown;
+  fromUserId?: string;
+}) => void;
 
 let socket: Socket | null = null;
 const messageListeners = new Set<MessageListener>();
@@ -19,6 +26,7 @@ const typingStartListeners = new Set<TypingListener>();
 const typingStopListeners = new Set<TypingListener>();
 const onlineListeners = new Set<PresenceListener>();
 const offlineListeners = new Set<PresenceListener>();
+const p2pListeners = new Set<P2pSignalListener>();
 
 /** Connect with the current accessToken; on auth failure refresh once and reconnect. */
 export function connectSocket(): void {
@@ -65,6 +73,10 @@ export function connectSocket(): void {
 
   socket.on('session:kicked', (data: { reason?: string }) => {
     void triggerForceLogout(data?.reason || 'Session revoked');
+  });
+
+  socket.on('p2p:signal', (data: Parameters<P2pSignalListener>[0]) => {
+    p2pListeners.forEach(fn => fn(data));
   });
 
   socket.on('connect_error', async err => {
@@ -128,6 +140,23 @@ export function onPresence(
     onlineListeners.delete(onOnline);
     offlineListeners.delete(onOffline);
   };
+}
+
+export function onP2pSignal(fn: P2pSignalListener): () => void {
+  p2pListeners.add(fn);
+  return () => {
+    p2pListeners.delete(fn);
+  };
+}
+
+export function emitP2pSignal(data: {
+  conversationId: string;
+  transferId: string;
+  type: string;
+  payload?: unknown;
+}): void {
+  if (!socket || !socket.connected) return;
+  socket.emit('p2p:signal', data);
 }
 
 export function sendTyping(conversationId: string, typing: boolean): void {

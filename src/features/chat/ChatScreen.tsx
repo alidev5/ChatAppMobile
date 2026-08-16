@@ -26,6 +26,8 @@ import {
 } from '@react-native-documents/picker';
 import { useChat, LocalMessage } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
+import { useP2p } from '../../core/p2p/P2pContext';
+import { p2pTransferIdFromUrl } from '../../core/p2p/types';
 import { api, ChatMessage } from '../../core/api/endpoints';
 import {
   isSocketConnected,
@@ -73,7 +75,10 @@ function statusTicks(status: LocalMessage['status'], pending?: boolean, failed?:
 }
 
 function mediaUri(message: LocalMessage): string | null {
-  return message.mediaUrl || message.localUri || null;
+  if (message.localUri) return message.localUri;
+  const url = message.mediaUrl;
+  if (url && !url.startsWith('p2p:')) return url;
+  return null;
 }
 
 /** Requests CAMERA on Android; iOS handles the prompt automatically via Info.plist. */
@@ -206,6 +211,8 @@ function FileChip({
             color={isMine ? '#fff' : colors.primary}
             style={{ marginTop: 6, alignSelf: 'flex-start' }}
           />
+        ) : p2pTransferIdFromUrl(message.mediaUrl) ? (
+          <Text style={isMine ? styles.directLabelMine : styles.directLabelTheirs}>Sent directly</Text>
         ) : null}
         {message.failed ? <Text style={styles.fileRetry}>Tap to retry</Text> : null}
       </View>
@@ -236,6 +243,7 @@ export function ChatScreen({
     hideMessages,
     clearConversation,
   } = useChat();
+  const { sendDirect } = useP2p();
   const [draft, setDraft] = useState('');
   const [sendError, setSendError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -489,6 +497,35 @@ export function ChatScreen({
     } catch (err) {
       if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) return;
       setSendError('File pick failed');
+    }
+  };
+
+  const pickDirect = async () => {
+    setAttachMenuOpen(false);
+    setSendError(null);
+    if (!online || !isSocketConnected()) {
+      setSendError('Both of you need to be online to send directly');
+      return;
+    }
+    try {
+      const [doc] = await pick({ type: [types.allFiles] });
+      if (!doc?.uri) return;
+      const [local] = await keepLocalCopy({
+        files: [{ uri: doc.uri, fileName: doc.name ?? `file_${Date.now()}` }],
+        destination: 'cachesDirectory',
+      });
+      const uri = local && local.status === 'success' ? local.localUri : doc.uri;
+      if (!uri) return;
+      await sendDirect({
+        conversationId,
+        localUri: uri,
+        fileName: doc.name || `file_${Date.now()}`,
+        mime: doc.type || 'application/octet-stream',
+        size: typeof doc.size === 'number' ? doc.size : 0,
+      });
+    } catch (err) {
+      if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) return;
+      setSendError(err instanceof Error ? err.message : 'Direct send failed');
     }
   };
 
@@ -896,6 +933,14 @@ export function ChatScreen({
               <Text style={styles.sheetItemText}>File</Text>
             </Pressable>
             <Pressable
+              onPress={pickDirect}
+              style={({ pressed }) => [styles.sheetItem, pressed && styles.sheetItemPressed]}>
+              <Text style={styles.sheetItemText}>Send directly</Text>
+              <Text style={styles.sheetItemHint}>
+                Phone-to-phone, no upload. You both need to stay online.
+              </Text>
+            </Pressable>
+            <Pressable
               onPress={() => setAttachMenuOpen(false)}
               style={({ pressed }) => [
                 styles.sheetItem,
@@ -1260,6 +1305,16 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 4,
   },
+  directLabelMine: {
+    marginTop: 4,
+    fontSize: 11,
+    color: 'rgba(255,255,255,0.75)',
+  },
+  directLabelTheirs: {
+    marginTop: 4,
+    fontSize: 11,
+    color: colors.textMuted,
+  },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1414,6 +1469,11 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '600',
     color: colors.textPrimary,
+  },
+  sheetItemHint: {
+    marginTop: 4,
+    fontSize: 12,
+    color: colors.textMuted,
   },
   sheetCancel: {
     marginTop: spacing.sm,

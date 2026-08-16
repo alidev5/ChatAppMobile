@@ -1,10 +1,12 @@
 import React from 'react';
 import { ActivityIndicator, StatusBar, View } from 'react-native';
+import { registerGlobals } from 'react-native-webrtc';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from './core/state/SessionContext';
 import { ChatProvider } from './core/state/ChatContext';
+import { P2pProvider } from './core/p2p/P2pContext';
 import { ToastProvider } from './components/Toast';
 import { LoginScreen } from './auth/LoginScreen';
 import { SignupScreen } from './auth/SignupScreen';
@@ -18,6 +20,8 @@ import { BlockedUsersScreen } from './features/blocks/BlockedUsersScreen';
 import { BrandMark } from './components/BrandMark';
 import { colors } from './theme';
 import type { ConversationSummary } from './core/api/endpoints';
+
+registerGlobals();
 
 export type RootStackParamList = {
   Login: undefined;
@@ -113,9 +117,11 @@ export default function App() {
       <ToastProvider>
         <SessionProvider>
           <ChatProvider>
-            <NavigationContainer theme={navTheme}>
-              <Router />
-            </NavigationContainer>
+            <P2pProvider>
+              <NavigationContainer theme={navTheme}>
+                <Router />
+              </NavigationContainer>
+            </P2pProvider>
           </ChatProvider>
         </SessionProvider>
       </ToastProvider>

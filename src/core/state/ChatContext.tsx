@@ -25,6 +25,8 @@ import {
   sendMessage,
 } from '../socket';
 import { useSession } from './SessionContext';
+import { getP2pLocalUri, rememberP2pFile } from '../p2p/engine';
+import { p2pMediaUrl, p2pTransferIdFromUrl } from '../p2p/types';
 
 export type LocalMessage = ChatMessage & {
   pending?: boolean;
@@ -48,6 +50,15 @@ type ChatContextValue = {
   loadOlderMessages: (conversationId: string) => Promise<boolean>;
   send: (conversationId: string, content: string) => Promise<void>;
   sendLocalMedia: (conversationId: string, media: LocalMediaInput) => Promise<void>;
+  recordP2pFile: (info: {
+    conversationId: string;
+    transferId: string;
+    fileName: string;
+    mime: string;
+    size: number;
+    localUri: string;
+    direction: 'send' | 'receive';
+  }) => Promise<void>;
   retry: (conversationId: string, clientMsgId: string) => Promise<void>;
   acknowledgeMessages: (conversationId: string, messages: LocalMessage[]) => void;
   editMessage: (conversationId: string, messageId: string, content: string) => Promise<void>;
@@ -75,6 +86,18 @@ function normalizeMessage(message: ChatMessage): ChatMessage {
     mediaMimeType: message.mediaMimeType ?? null,
     status: message.status || 'sent',
   };
+}
+
+function withP2pLocal(message: ChatMessage): LocalMessage {
+  const transferId = p2pTransferIdFromUrl(message.mediaUrl);
+  const localUri = getP2pLocalUri(transferId) || undefined;
+  return localUri ? { ...message, localUri } : { ...message };
+}
+
+function mediaTypeFromMime(mime: string): MessageType {
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('image/')) return 'image';
+  return 'file';
 }
 
 function emitDelivered(messageId: string) {
@@ -113,7 +136,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   const loadMessages = useCallback(async (conversationId: string) => {
-    const msgs = (await api.getMessages(conversationId, { limit: 40 })).map(normalizeMessage);
+    const msgs = (await api.getMessages(conversationId, { limit: 40 })).map(m =>
+      withP2pLocal(normalizeMessage(m))
+    );
     setMessagesByConv(prev => {
       const existing = prev[conversationId] || [];
       const pendingLocal = existing.filter(m => m.pending || m.failed);
@@ -146,7 +171,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         before: oldest.createdAt,
         limit: 40,
       })
-    ).map(normalizeMessage);
+    ).map(m => withP2pLocal(normalizeMessage(m)));
     if (older.length === 0) return false;
     setMessagesByConv(prev => ({
       ...prev,
@@ -156,7 +181,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const upsertIncoming = useCallback((raw: ChatMessage) => {
-    const message = normalizeMessage(raw);
+    const message = withP2pLocal(normalizeMessage(raw));
     setMessagesByConv(prev => {
       const list = prev[String(message.conversationId)] || [];
       if (list.some(m => m.id === message.id)) return prev;
@@ -267,7 +292,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                   pending: false,
                   failed: false,
                   uploading: false,
-                  localUri: null,
+                  localUri: p2pTransferIdFromUrl(normalized.mediaUrl) ? m.localUri : null,
                 }
               : m
           ),
@@ -394,11 +419,90 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [user, uploadAndDeliver]
   );
 
+  const recordP2pFile = useCallback(
+    async (info: {
+      conversationId: string;
+      transferId: string;
+      fileName: string;
+      mime: string;
+      size: number;
+      localUri: string;
+      direction: 'send' | 'receive';
+    }) => {
+      rememberP2pFile(info.transferId, info.localUri);
+      const mediaUrl = p2pMediaUrl(info.transferId);
+
+      if (info.direction === 'receive') {
+        setMessagesByConv(prev => {
+          const list = prev[info.conversationId] || [];
+          if (!list.some(m => m.mediaUrl === mediaUrl)) return prev;
+          return {
+            ...prev,
+            [info.conversationId]: list.map(m =>
+              m.mediaUrl === mediaUrl ? { ...m, localUri: info.localUri } : m
+            ),
+          };
+        });
+        return;
+      }
+
+      if (!user) return;
+      const clientMsgId = randomClientId();
+      const type = mediaTypeFromMime(info.mime);
+      const optimistic: LocalMessage = {
+        id: clientMsgId,
+        conversationId: info.conversationId,
+        senderId: user.id,
+        type,
+        content: null,
+        mediaUrl,
+        mediaName: info.fileName,
+        mediaMimeType: info.mime,
+        status: 'sent',
+        clientMsgId,
+        createdAt: new Date().toISOString(),
+        pending: true,
+        localUri: info.localUri,
+      };
+      setMessagesByConv(prev => ({
+        ...prev,
+        [info.conversationId]: [...(prev[info.conversationId] || []), optimistic],
+      }));
+      await deliver(info.conversationId, {
+        type,
+        content: null,
+        mediaUrl,
+        mediaName: info.fileName,
+        mediaMimeType: info.mime,
+        clientMsgId,
+      });
+    },
+    [user, deliver]
+  );
+
   const retry = useCallback(
     async (conversationId: string, clientMsgId: string) => {
       const list = messagesRef.current[conversationId] || [];
       const msg = list.find(m => m.clientMsgId === clientMsgId);
       if (!msg) return;
+
+      if (p2pTransferIdFromUrl(msg.mediaUrl) && msg.localUri) {
+        setMessagesByConv(prev => ({
+          ...prev,
+          [conversationId]: (prev[conversationId] || []).map(m =>
+            m.clientMsgId === clientMsgId ? { ...m, pending: true, failed: false } : m
+          ),
+        }));
+        await deliver(conversationId, {
+          type: (msg.type || 'file') as MessageType,
+          content: null,
+          mediaUrl: msg.mediaUrl,
+          mediaName: msg.mediaName,
+          mediaMimeType: msg.mediaMimeType,
+          clientMsgId,
+        });
+        return;
+      }
 
       if (msg.localUri && (msg.type === 'image' || msg.type === 'file' || msg.type === 'video')) {
         await uploadAndDeliver(conversationId, clientMsgId, {
@@ -488,6 +592,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       loadOlderMessages,
       send,
       sendLocalMedia,
+      recordP2pFile,
       retry,
       acknowledgeMessages,
       editMessage,
@@ -503,6 +608,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       loadOlderMessages,
       send,
       sendLocalMedia,
+      recordP2pFile,
       retry,
       acknowledgeMessages,
       editMessage,

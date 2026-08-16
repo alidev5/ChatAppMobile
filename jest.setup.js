@@ -17,6 +17,36 @@ jest.mock('react-native-keychain', () => {
   };
 });
 
+jest.mock('react-native-webrtc', () => ({
+  registerGlobals: jest.fn(),
+  RTCPeerConnection: jest.fn(),
+  RTCIceCandidate: jest.fn(),
+  RTCSessionDescription: jest.fn(),
+  RTCView: 'RTCView',
+  mediaDevices: { getUserMedia: jest.fn() },
+}));
+
+jest.mock('@dr.pogodin/react-native-fs', () => ({
+  CachesDirectoryPath: '/tmp',
+  exists: jest.fn(async () => false),
+  unlink: jest.fn(async () => {}),
+  writeFile: jest.fn(async () => {}),
+  appendFile: jest.fn(async () => {}),
+}));
+
+jest.mock('react-native-image-picker', () => ({
+  launchCamera: jest.fn(),
+  launchImageLibrary: jest.fn(),
+}));
+
+jest.mock('@react-native-documents/picker', () => ({
+  pick: jest.fn(),
+  keepLocalCopy: jest.fn(),
+  types: { allFiles: 'allFiles' },
+  errorCodes: { OPERATION_CANCELED: 'OPERATION_CANCELED' },
+  isErrorWithCode: () => false,
+}));
+
 jest.mock('socket.io-client', () => ({
   io: jest.fn(() => ({
     on: jest.fn(),
