@@ -5,7 +5,6 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   PermissionsAndroid,
   Platform,
@@ -37,6 +36,7 @@ import {
 import { Avatar } from '../../components/ui';
 import { ChevronLeftIcon, MoreIcon, PlusIcon, SendIcon } from '../../components/icons';
 import { colors, radius, spacing } from '../../theme';
+import { MediaViewer, OpeningOverlay, openDocument } from './MediaViewer';
 
 function formatClock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -260,6 +260,8 @@ export function ChatScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<ChatMessage[]>([]);
   const [searching, setSearching] = useState(false);
+  const [viewerMessage, setViewerMessage] = useState<LocalMessage | null>(null);
+  const [openingFile, setOpeningFile] = useState(false);
   const hasMoreRef = useRef(true);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peerTypingClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -582,8 +584,14 @@ export function ChatScreen({
   };
 
   const openMediaUrl = (message: LocalMessage) => {
-    const uri = mediaUri(message);
-    if (uri) Linking.openURL(uri).catch(() => {});
+    if (message.type === 'image' || message.type === 'video') {
+      setViewerMessage(message);
+      return;
+    }
+    setOpeningFile(true);
+    openDocument(message)
+      .catch(() => setSendError('Could not open this file'))
+      .finally(() => setOpeningFile(false));
   };
 
   const startEditFromSelection = () => {
@@ -1077,6 +1085,9 @@ export function ChatScreen({
           </SafeAreaView>
         </View>
       </Modal>
+
+      <MediaViewer message={viewerMessage} onClose={() => setViewerMessage(null)} />
+      <OpeningOverlay visible={openingFile} />
     </SafeAreaView>
   );
 }

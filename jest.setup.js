@@ -32,6 +32,17 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
   unlink: jest.fn(async () => {}),
   writeFile: jest.fn(async () => {}),
   appendFile: jest.fn(async () => {}),
+  downloadFile: jest.fn(() => ({ promise: Promise.resolve({ statusCode: 200 }) })),
+}));
+
+jest.mock('react-native-video', () => {
+  const React = require('react');
+  return { __esModule: true, default: () => React.createElement('Video') };
+});
+
+jest.mock('react-native-file-viewer', () => ({
+  __esModule: true,
+  default: { open: jest.fn(async () => {}) },
 }));
 
 jest.mock('react-native-image-picker', () => ({
