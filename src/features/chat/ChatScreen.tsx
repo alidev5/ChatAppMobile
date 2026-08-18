@@ -26,13 +26,14 @@ import {
 import { useChat, LocalMessage } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { p2pTransferIdFromUrl } from '../../core/p2p/types';
-import { statusTicks } from '../../core/chat/ticks';
+import { statusTicks, tickColor } from '../../core/chat/ticks';
 import { api, ChatMessage } from '../../core/api/endpoints';
 import {
   isSocketConnected,
   onTyping,
   sendTyping,
 } from '../../core/socket';
+import { usePeerPresence } from '../../core/presence';
 import { Avatar } from '../../components/ui';
 import { ChevronLeftIcon, MoreIcon, PlusIcon, SendIcon } from '../../components/icons';
 import { useToast } from '../../components/Toast';
@@ -298,6 +299,7 @@ export function ChatScreen({
 }) {
   const { user } = useSession();
   const {
+    conversations,
     messagesFor,
     loadMessages,
     loadOlderMessages,
@@ -312,13 +314,13 @@ export function ChatScreen({
     sendDirectMedia,
     setActiveConversation,
   } = useChat();
+  const otherUserId = conversations.find(c => c.id === conversationId)?.otherUserId;
+  const { online, lastSeenAt } = usePeerPresence(otherUserId, otherUsername);
   const [draft, setDraft] = useState('');
   const [sendError, setSendError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
-  const [online, setOnline] = useState(false);
-  const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [isBlocked, setIsBlocked] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -391,28 +393,6 @@ export function ChatScreen({
       .catch(() => {});
     return () => {
       cancelled = true;
-    };
-  }, [otherUsername]);
-
-  // Presence polling for header.
-  useEffect(() => {
-    let cancelled = false;
-    const fetchPresence = async () => {
-      try {
-        const p = await api.getPresence(otherUsername);
-        if (!cancelled) {
-          setOnline(p.online);
-          setLastSeenAt(p.lastSeenAt);
-        }
-      } catch {
-        // ignore
-      }
-    };
-    fetchPresence();
-    const interval = setInterval(fetchPresence, 15000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
     };
   }, [otherUsername]);
 
@@ -844,8 +824,7 @@ export function ChatScreen({
             const { message, isMine, isFirstOfGroup } = item;
             const isSelected = selectedIds.includes(message.id);
             const ticks = isMine ? statusTicks(message.status, message.pending, message.failed) : '';
-            const tickColor =
-              message.status === 'seen' ? '#53BDEB' : 'rgba(255,255,255,0.75)';
+            const ticksColor = tickColor(message.status, isMine, message.pending);
             const isDeleted = !!message.deletedAt;
             const isMediaVisual =
               !isDeleted &&
@@ -931,7 +910,7 @@ export function ChatScreen({
                         : formatClock(message.createdAt)}
                     </Text>
                     {ticks ? (
-                      <Text style={[styles.ticks, { color: tickColor }]}>{ticks}</Text>
+                      <Text style={[styles.ticks, { color: ticksColor }]}>{ticks}</Text>
                     ) : null}
                   </View>
                 </View>

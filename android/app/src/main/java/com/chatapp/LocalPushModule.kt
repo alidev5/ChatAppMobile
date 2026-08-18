@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import com.facebook.react.ReactPackage
@@ -22,6 +23,19 @@ class LocalPushModule(private val reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
 
   override fun getName(): String = "LocalPush"
+
+  @ReactMethod
+  fun getStableDeviceId(promise: Promise) {
+    try {
+      val id = Settings.Secure.getString(
+        reactContext.contentResolver,
+        Settings.Secure.ANDROID_ID
+      )
+      promise.resolve(id ?: "")
+    } catch (err: Exception) {
+      promise.reject("device", err.message, err)
+    }
+  }
 
   @ReactMethod
   fun getFcmToken(promise: Promise) {

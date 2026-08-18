@@ -5,18 +5,21 @@ export function statusTicks(
   pending?: boolean,
   failed?: boolean
 ): string {
-  if (failed || pending) return '';
+  if (failed) return '!';
+  if (pending) return '◷';
   if (status === 'seen' || status === 'delivered') return '✓✓';
   return '✓';
 }
 
-export function tickColor(status: MessageStatus | undefined, mine: boolean): string {
+export function tickColor(status: MessageStatus | undefined, mine: boolean, pending?: boolean): string {
   if (!mine) return '#98A1B2';
+  if (pending) return '#98A1B2';
   if (status === 'seen') return '#53BDEB';
-  return mine ? 'rgba(255,255,255,0.75)' : '#98A1B2';
+  return 'rgba(255,255,255,0.75)';
 }
 
-export function listTickColor(status: MessageStatus | undefined): string {
+export function listTickColor(status: MessageStatus | undefined, pending?: boolean): string {
+  if (pending) return '#98A1B2';
   if (status === 'seen') return '#53BDEB';
   return '#98A1B2';
 }

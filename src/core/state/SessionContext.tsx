@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { AppState } from 'react-native';
 import {
   api,
   AuthTokensResponse,
@@ -13,12 +14,11 @@ import {
   LoginOtpRequired,
   LoginResponse,
 } from '../api/endpoints';
-import { setTokens, setForceLogoutHandler } from '../api/client';
+import { setTokens, setForceLogoutHandler, hasSessionTokens } from '../api/client';
 import { saveSession, loadSession, clearSession } from '../storage';
 import { getDeviceInfo } from '../deviceInfo';
 import { connectSocket, disconnectSocket } from '../socket';
 import { registerPushToken, listenForPushTokenRefresh } from '../push/fcm';
-import { useToast } from '../../components/Toast';
 
 type SessionUser = { id: string; username: string };
 
@@ -60,28 +60,7 @@ function isOtpRequired(data: LoginResponse): data is LoginOtpRequired {
   return (data as LoginOtpRequired).otpRequired === true;
 }
 
-function logoutToastCopy(reason?: string): { title: string; body: string } {
-  const r = (reason || '').toLowerCase();
-  if (r.includes('device')) {
-    return {
-      title: 'Device signed out',
-      body: 'This device was revoked. Sign in again to request access.',
-    };
-  }
-  if (r.includes('account')) {
-    return {
-      title: 'Account unavailable',
-      body: 'Your account is no longer active. Contact support if this is unexpected.',
-    };
-  }
-  return {
-    title: 'Signed out',
-    body: 'Your session ended. Please sign in again.',
-  };
-}
-
 export function SessionProvider({ children }: { children: React.ReactNode }) {
-  const { showToast } = useToast();
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [refreshTokenValue, setRefreshTokenValue] = useState<string | null>(null);
@@ -123,14 +102,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     })();
   }, []);
 
-  // API client calls this when a 401 can't be recovered by refresh.
+  // API client calls this when a session is actually revoked (not a blip).
   useEffect(() => {
-    setForceLogoutHandler((reason) => {
+    setForceLogoutHandler(() => {
       void teardown();
-      const copy = logoutToastCopy(reason);
-      showToast(copy.title, copy.body, 'danger');
     });
-  }, [teardown, showToast]);
+  }, [teardown]);
 
   // Register FCM whenever we have a user, and again when the app returns to foreground.
   useEffect(() => {
@@ -150,13 +127,24 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
     const tick = () => {
+      if (!hasSessionTokens()) return;
       void api.checkSession().catch(() => {
-        // 401 path clears session + navigates to Login via force-logout handler.
+        // Hard 401s still sign out via the force-logout handler.
+        // Network / expired-token refresh failures are retried on the next tick.
       });
     };
     tick();
     const interval = setInterval(tick, SESSION_PING_MS);
-    return () => clearInterval(interval);
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        connectSocket();
+        tick();
+      }
+    });
+    return () => {
+      clearInterval(interval);
+      sub.remove();
+    };
   }, [user]);
 
   const resolveLoginResponse = useCallback(

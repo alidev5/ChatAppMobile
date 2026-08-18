@@ -34,7 +34,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const showToast = useCallback((title: string, body?: string, tone: ToastTone = 'info') => {
     const id = nextId++;
-    setQueue((prev) => [...prev.slice(-2), { id, title, body, tone }]);
+    setQueue((prev) => {
+      const withoutDup = prev.filter((t) => t.title !== title || t.body !== body);
+      return [...withoutDup.slice(-2), { id, title, body, tone }];
+    });
   }, []);
 
   const dismiss = useCallback((id: number) => {

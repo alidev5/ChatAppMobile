@@ -1,6 +1,11 @@
 import { io, Socket } from 'socket.io-client';
 import { API_URL } from '../api/config';
-import { getAccessToken, tryRefreshTokens, triggerForceLogout } from '../api/client';
+import {
+  getAccessToken,
+  tryRefreshTokens,
+  triggerForceLogout,
+  setTokensRefreshedHandler,
+} from '../api/client';
 import type { ChatMessage, MessageStatus, SendMessagePayload } from '../api/endpoints';
 
 type MessageListener = (message: ChatMessage) => void;
@@ -20,6 +25,7 @@ type P2pSignalListener = (data: {
 }) => void;
 
 let socket: Socket | null = null;
+let socketAuthRecoveryInFlight = false;
 const messageListeners = new Set<MessageListener>();
 const statusListeners = new Set<StatusListener>();
 const typingStartListeners = new Set<TypingListener>();
@@ -27,6 +33,7 @@ const typingStopListeners = new Set<TypingListener>();
 const onlineListeners = new Set<PresenceListener>();
 const offlineListeners = new Set<PresenceListener>();
 const p2pListeners = new Set<P2pSignalListener>();
+const connectListeners = new Set<() => void>();
 
 /** Connect with the current accessToken; on auth failure refresh once and reconnect. */
 export function connectSocket(): void {
@@ -38,7 +45,10 @@ export function connectSocket(): void {
     auth: { token },
     transports: ['websocket', 'polling'],
     reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
     reconnectionDelayMax: 15000,
+    timeout: 20000,
   });
 
   socket.on('message:new', (message: ChatMessage) => {
@@ -80,6 +90,7 @@ export function connectSocket(): void {
   });
 
   socket.on('connect', () => {
+    connectListeners.forEach(fn => fn());
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       require('../push/fcm').flushPushTokenToSocket();
@@ -89,17 +100,39 @@ export function connectSocket(): void {
   });
 
   socket.on('connect_error', async err => {
-    if (/token|session|device|account/i.test(err.message)) {
-      const refreshed = await tryRefreshTokens();
-      if (refreshed && socket) {
-        (socket.auth as { token?: string }).token = getAccessToken() || undefined;
+    if (!isSocketAuthError(err.message)) return;
+    if (socketAuthRecoveryInFlight) return;
+    socketAuthRecoveryInFlight = true;
+    try {
+      const outcome = await tryRefreshTokens();
+      if (outcome === 'ok' && socket) {
+        applySocketToken(getAccessToken());
         socket.connect();
         return;
       }
-      await triggerForceLogout(err.message);
+      if (outcome === 'rejected') {
+        await triggerForceLogout(err.message);
+      }
+      // Network blips: Socket.io reconnects on its own. Do not sign out.
+    } finally {
+      socketAuthRecoveryInFlight = false;
     }
   });
 }
+
+function isSocketAuthError(message: string): boolean {
+  return /jwt|token|session|device|account|unauthorized|auth/i.test(message || '');
+}
+
+function applySocketToken(token: string | null) {
+  if (!socket || !token) return;
+  (socket.auth as { token?: string }).token = token;
+}
+
+setTokensRefreshedHandler(access => {
+  applySocketToken(access);
+  if (socket && access && !socket.connected) socket.connect();
+});
 
 export function disconnectSocket(): void {
   if (socket) {
@@ -111,6 +144,13 @@ export function disconnectSocket(): void {
 
 export function isSocketConnected(): boolean {
   return !!socket && socket.connected;
+}
+
+export function onSocketConnect(fn: () => void): () => void {
+  connectListeners.add(fn);
+  return () => {
+    connectListeners.delete(fn);
+  };
 }
 
 export function onNewMessage(fn: MessageListener): () => void {

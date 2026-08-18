@@ -1,6 +1,7 @@
 import { AppState, DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { api } from '../api/endpoints';
 import { emitFcmToken } from '../socket';
+import { getStableHardwareId } from '../storage';
 
 export type OpenChat = { conversationId: string; otherUsername: string };
 type RemoteMsg = {
@@ -189,7 +190,9 @@ async function jsGetToken(): Promise<string | null> {
 }
 
 async function uploadToken(token: string): Promise<void> {
-  await api.registerFcmToken(token);
+  const hardwareId = (await getStableHardwareId()) || undefined;
+  const saved = await api.registerFcmToken(token, hardwareId);
+  if (!saved?.ok) throw new Error('fcm token upload failed');
   lastUploadedToken = token;
   emitFcmToken(token);
   report('saved', `len=${token.length}`);

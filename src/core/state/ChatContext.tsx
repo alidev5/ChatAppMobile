@@ -22,6 +22,7 @@ import {
   markSeen,
   onMessageStatus,
   onNewMessage,
+  onSocketConnect,
   sendMessage,
 } from '../socket';
 import { useSession } from './SessionContext';
@@ -118,11 +119,8 @@ function mediaTypeFromMime(mime: string): MessageType {
 }
 
 function emitDelivered(messageId: string) {
-  if (isSocketConnected()) {
-    markDelivered(messageId);
-  } else {
-    api.markDeliveredRest(messageId).catch(() => {});
-  }
+  if (isSocketConnected()) markDelivered(messageId);
+  api.markDeliveredRest(messageId).catch(() => {});
 }
 
 function emitSeen(opts: {
@@ -130,11 +128,8 @@ function emitSeen(opts: {
   conversationId?: string;
   messageIds?: string[];
 }) {
-  if (isSocketConnected()) {
-    markSeen(opts);
-  } else {
-    api.markSeenRest(opts).catch(() => {});
-  }
+  if (isSocketConnected()) markSeen(opts);
+  api.markSeenRest(opts).catch(() => {});
 }
 
 export function ChatProvider({ children }: { children: React.ReactNode }) {
@@ -165,7 +160,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const refreshConversations = useCallback(async () => {
     if (!user) return;
     const list = await api.getConversations();
-    setConversations(list);
+    setConversations(prev => {
+      const active = activeConversationId.current;
+      return list.map(c => {
+        if (active && c.id === active) return { ...c, unreadCount: 0 };
+        const local = prev.find(p => p.id === c.id);
+        if (local && (local.unreadCount || 0) === 0 && (c.unreadCount || 0) > 0) {
+          const lastMine =
+            local.lastMessage &&
+            String(local.lastMessage.senderId) === String(user.id) &&
+            c.lastMessage &&
+            String(c.lastMessage.id) === String(local.lastMessage.id);
+          if (lastMine) return { ...c, unreadCount: 0 };
+        }
+        return c;
+      });
+    });
   }, [user]);
 
   const loadMessages = useCallback(async (conversationId: string) => {
@@ -357,15 +367,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const unseenIds = others
         .filter(m => m.status !== 'seen' && !seenSent.current.has(m.id))
         .map(m => m.id);
-      if (unseenIds.length === 0) return;
       for (const id of unseenIds) seenSent.current.add(id);
-      emitSeen({ conversationId, messageIds: unseenIds });
-      setMessagesByConv(prev => ({
-        ...prev,
-        [conversationId]: (prev[conversationId] || []).map(m =>
-          unseenIds.includes(m.id) ? { ...m, status: 'seen' as MessageStatus } : m
-        ),
-      }));
+      emitSeen({ conversationId });
+      if (unseenIds.length) {
+        setMessagesByConv(prev => ({
+          ...prev,
+          [conversationId]: (prev[conversationId] || []).map(m =>
+            unseenIds.includes(m.id) ? { ...m, status: 'seen' as MessageStatus } : m
+          ),
+        }));
+      }
       setConversations(prev =>
         prev.map(c => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
       );
@@ -395,13 +406,45 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               : m
           ),
         }));
-        refreshConversations().catch(() => {});
+        setConversations(prev => {
+          const existing = prev.find(c => c.id === conversationId);
+          const lastMessage = {
+            id: String(normalized.id),
+            type: normalized.type,
+            content: normalized.content,
+            mediaUrl: normalized.mediaUrl,
+            mediaName: normalized.mediaName,
+            senderId: normalized.senderId,
+            createdAt: normalized.createdAt,
+            status: normalized.status,
+          };
+          if (!existing) {
+            refreshConversations().catch(() => {});
+            return prev;
+          }
+          return [
+            {
+              ...existing,
+              lastMessageAt: normalized.createdAt,
+              lastMessage,
+              unreadCount: 0,
+            },
+            ...prev.filter(c => c.id !== conversationId),
+          ];
+        });
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err || '');
+        const offline = /network|timeout|not connected|failed to fetch|internet/i.test(msg);
         setMessagesByConv(prev => ({
           ...prev,
           [conversationId]: (prev[conversationId] || []).map(m =>
             m.clientMsgId === payload.clientMsgId
-              ? { ...m, pending: false, failed: true, uploading: false }
+              ? {
+                  ...m,
+                  pending: offline,
+                  failed: !offline,
+                  uploading: false,
+                }
               : m
           ),
         }));
@@ -762,6 +805,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     },
     [deliver, uploadAndDeliver]
   );
+
+  useEffect(() => {
+    if (!user) return;
+    const retryPending = () => {
+      const byConv = messagesRef.current;
+      for (const [convId, list] of Object.entries(byConv)) {
+        for (const m of list) {
+          if (!m.clientMsgId || m.uploading) continue;
+          if (!m.pending && !m.failed) continue;
+          if (p2pTransferIdFromUrl(m.mediaUrl) && !m.localUri) continue;
+          void retry(convId, m.clientMsgId).catch(() => {});
+        }
+      }
+    };
+    return onSocketConnect(retryPending);
+  }, [user, retry]);
 
   const messagesFor = useCallback(
     (conversationId: string) => messagesByConv[conversationId] || [],

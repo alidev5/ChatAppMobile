@@ -1,4 +1,5 @@
 import * as Keychain from 'react-native-keychain';
+import { NativeModules } from 'react-native';
 
 const SESSION_SERVICE = 'chatapp.session';
 const DEVICE_SERVICE = 'chatapp.device';
@@ -36,8 +37,26 @@ function randomId(): string {
   return out;
 }
 
-/** Stable per-install device id, generated once and kept in the keychain. */
+/** ANDROID_ID / vendor id — survives uninstall. Null if native helper is missing. */
+export async function getStableHardwareId(): Promise<string | null> {
+  try {
+    const native = NativeModules.LocalPush as { getStableDeviceId?: () => Promise<string> } | undefined;
+    const id = await native?.getStableDeviceId?.();
+    const trimmed = String(id || '').trim();
+    if (trimmed) return trimmed;
+  } catch {
+    // iOS / missing native module
+  }
+  return null;
+}
+
+/** Stable per-phone id. Prefers hardware id so reinstall keeps the same device. */
 export async function getDeviceId(): Promise<string> {
+  const hardware = await getStableHardwareId();
+  if (hardware) {
+    await Keychain.setGenericPassword('deviceId', hardware, { service: DEVICE_SERVICE });
+    return hardware;
+  }
   const creds = await Keychain.getGenericPassword({ service: DEVICE_SERVICE });
   if (creds) return creds.password;
   const id = randomId();

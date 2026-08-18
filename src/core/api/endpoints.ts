@@ -1,5 +1,5 @@
 import { API_URL } from './config';
-import { request, uploadFormData } from './client';
+import { request, requestSilent, uploadFormData } from './client';
 import type { DeviceInfoPayload } from '../deviceInfo';
 
 export type AuthUser = { id: string; username: string };
@@ -75,6 +75,7 @@ export type DeleteMessageResponse =
   | { id: string; hidden: true; conversationId: string };
 
 export type PresenceResponse = {
+  userId?: string;
   online: boolean;
   lastSeenAt: string | null;
 };
@@ -312,9 +313,12 @@ export const api = {
   markNotificationsRead: (ids?: string[]) =>
     request<{ ok: boolean }>('POST', '/user/notifications/read', ids ? { ids } : {}),
 
-  registerFcmToken: (token: string) =>
-    request<{ ok: boolean }>('POST', '/user/fcm-token', { token }),
+  registerFcmToken: (token: string, hardwareId?: string) =>
+    requestSilent<{ ok: boolean }>('POST', '/user/fcm-token', {
+      token,
+      ...(hardwareId ? { hardwareId } : {}),
+    }),
 
   reportFcmDebug: (stage: string, error?: string) =>
-    request<{ ok: boolean }>('POST', '/user/fcm-debug', { stage, error: error || '' }),
+    requestSilent<{ ok: boolean }>('POST', '/user/fcm-debug', { stage, error: error || '' }),
 };

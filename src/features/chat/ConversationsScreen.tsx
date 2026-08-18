@@ -3,7 +3,7 @@ import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View }
 import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { api } from '../../core/api/endpoints';
-import { isSocketConnected } from '../../core/socket';
+import { isSocketConnected, onPresence } from '../../core/socket';
 import { listTickColor, statusTicks } from '../../core/chat/ticks';
 import { Avatar, EmptyState } from '../../components/ui';
 import { ChatIcon } from '../../components/icons';
@@ -82,11 +82,30 @@ export function ConversationsScreen({
     pollPresence().catch(() => {});
     const interval = setInterval(() => {
       pollPresence().catch(() => {});
-    }, 15000);
+    }, 30000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
+  }, [conversations]);
+
+  useEffect(() => {
+    return onPresence(
+      data => {
+        setOnlineByUser(prev => {
+          const conv = conversations.find(c => String(c.otherUserId) === String(data.userId));
+          if (!conv?.otherUsername) return prev;
+          return { ...prev, [conv.otherUsername]: true };
+        });
+      },
+      data => {
+        setOnlineByUser(prev => {
+          const conv = conversations.find(c => String(c.otherUserId) === String(data.userId));
+          if (!conv?.otherUsername) return prev;
+          return { ...prev, [conv.otherUsername]: false };
+        });
+      }
+    );
   }, [conversations]);
 
   const onRefresh = useCallback(async () => {

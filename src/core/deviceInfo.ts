@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { getDeviceId } from './storage';
+import { getDeviceId, getStableHardwareId } from './storage';
 
 /** Compact SHA-256 (hex) — matches Node crypto.createHash('sha256'). */
 function sha256Hex(message: string): string {
@@ -94,6 +94,7 @@ function sha256Hex(message: string): string {
 
 export type DeviceInfoPayload = {
   deviceId: string;
+  hardwareId?: string;
   deviceFingerprint: string;
   deviceName: string;
   modelName: string;
@@ -104,6 +105,7 @@ export type DeviceInfoPayload = {
 /** Collect device metadata for login / signup. */
 export async function getDeviceInfo(): Promise<DeviceInfoPayload> {
   const deviceId = await getDeviceId();
+  const hardwareId = (await getStableHardwareId()) || deviceId;
   const osType = Platform.OS;
   const osVersion = String(Platform.Version);
   const c = Platform.constants as any;
@@ -114,11 +116,11 @@ export async function getDeviceInfo(): Promise<DeviceInfoPayload> {
         ? 'iPad'
         : 'iPhone';
   const deviceName = modelName;
-  // Same material as server: deviceId|modelName|osVersion
-  const deviceFingerprint = sha256Hex(`${deviceId}|${modelName}|${osVersion}`);
+  const deviceFingerprint = sha256Hex(`${hardwareId}|${modelName}|${osVersion}`);
 
   return {
     deviceId,
+    hardwareId,
     deviceFingerprint,
     deviceName,
     modelName,
