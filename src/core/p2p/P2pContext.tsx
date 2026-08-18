@@ -102,7 +102,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       size: number;
     }) => {
       if (!isSocketConnected()) {
-        throw new Error('Both of you need to be online for a direct send');
+        throw new Error('Direct send needs a live connection. Stay in the app and try again.');
       }
       await startP2pSend(opts);
     },

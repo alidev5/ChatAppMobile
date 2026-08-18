@@ -39,6 +39,10 @@ const connectListeners = new Set<() => void>();
 export function connectSocket(): void {
   const token = getAccessToken();
   if (!token) return;
+  if (socket?.connected) {
+    applySocketToken(token);
+    return;
+  }
   if (socket) disconnectSocket();
 
   socket = io(API_URL, {

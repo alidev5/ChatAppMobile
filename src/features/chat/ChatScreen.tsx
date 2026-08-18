@@ -33,11 +33,12 @@ import {
   onTyping,
   sendTyping,
 } from '../../core/socket';
+import { useIsFocused } from '@react-navigation/native';
 import { usePeerPresence } from '../../core/presence';
 import { Avatar } from '../../components/ui';
 import { ChevronLeftIcon, MoreIcon, PlusIcon, SendIcon } from '../../components/icons';
 import { useToast } from '../../components/Toast';
-import { saveMediaToPhone } from '../../core/media/saveToDevice';
+import { saveMediaToPhone, isSavedToPhone } from '../../core/media/saveToDevice';
 import { colors, radius, spacing } from '../../theme';
 import { MediaViewer, OpeningOverlay, openDocument, isVisualMedia } from './MediaViewer';
 
@@ -149,6 +150,7 @@ function ChipDownloadButton({
 }) {
   const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(() => isSavedToPhone(message));
   if (message.pending || message.uploading || message.failed) return null;
 
   return (
@@ -156,10 +158,15 @@ function ChipDownloadButton({
       onPress={async e => {
         e.stopPropagation?.();
         if (saving) return;
+        if (saved) {
+          showToast('Already saved', 'This file is already on your phone', 'info');
+          return;
+        }
         setSaving(true);
         try {
-          const saved = await saveMediaToPhone(message);
-          showToast('Saved', `Saved to ${saved.folderLabel}`, 'success');
+          const result = await saveMediaToPhone(message);
+          setSaved(true);
+          showToast('Saved', `Saved to ${result.folderLabel}`, 'success');
         } catch (err) {
           showToast(
             'Could not save',
@@ -175,7 +182,9 @@ function ChipDownloadButton({
       {saving ? (
         <ActivityIndicator color={light ? '#fff' : colors.primary} size="small" />
       ) : (
-        <Text style={[styles.chipDownloadGlyph, light && { color: '#fff' }]}>↓</Text>
+        <Text style={[styles.chipDownloadGlyph, light && { color: '#fff' }]}>
+          {saved ? '✓' : '↓'}
+        </Text>
       )}
     </Pressable>
   );
@@ -316,6 +325,7 @@ export function ChatScreen({
   } = useChat();
   const otherUserId = conversations.find(c => c.id === conversationId)?.otherUserId;
   const { online, lastSeenAt } = usePeerPresence(otherUserId, otherUsername);
+  const chatFocused = useIsFocused();
   const [draft, setDraft] = useState('');
   const [sendError, setSendError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -363,17 +373,23 @@ export function ChatScreen({
     !selectedMessages[0].deletedAt;
 
   useEffect(() => {
+    if (!chatFocused) {
+      setActiveConversation(null);
+      return;
+    }
     setActiveConversation(conversationId);
     return () => setActiveConversation(null);
-  }, [conversationId, setActiveConversation]);
+  }, [chatFocused, conversationId, setActiveConversation]);
 
   useEffect(() => {
+    if (!chatFocused) return;
     loadMessages(conversationId).catch(() => {});
-  }, [conversationId, loadMessages]);
+  }, [chatFocused, conversationId, loadMessages]);
 
   useEffect(() => {
+    if (!chatFocused) return;
     acknowledgeMessages(conversationId, messages);
-  }, [conversationId, messages, acknowledgeMessages]);
+  }, [chatFocused, conversationId, messages, acknowledgeMessages]);
 
   // Auto-dismiss error toasts so they don't linger.
   useEffect(() => {
@@ -415,13 +431,14 @@ export function ChatScreen({
   // When the realtime socket isn't available (serverless backend),
   // poll for new messages while this chat is open.
   useEffect(() => {
+    if (!chatFocused) return;
     const interval = setInterval(() => {
       if (!isSocketConnected()) {
         loadMessages(conversationId).catch(() => {});
       }
     }, 4000);
     return () => clearInterval(interval);
-  }, [conversationId, loadMessages]);
+  }, [chatFocused, conversationId, loadMessages]);
 
   useEffect(() => {
     return () => {
@@ -558,8 +575,8 @@ export function ChatScreen({
   const pickDirect = async () => {
     setAttachMenuOpen(false);
     setSendError(null);
-    if (!online || !isSocketConnected()) {
-      setSendError('Both of you need to be online to send directly');
+    if (!isSocketConnected()) {
+      setSendError('Direct send needs a live connection. Stay in the app and try again.');
       return;
     }
     try {

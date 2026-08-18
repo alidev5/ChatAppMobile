@@ -56,16 +56,31 @@ class LocalPushModule(private val reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun getLaunchChat(promise: Promise) {
-    val intent = currentActivity?.intent
+    val pendingConv = pendingLaunchConv
+    val pendingName = pendingLaunchName
+    if (!pendingConv.isNullOrEmpty()) {
+      pendingLaunchConv = null
+      pendingLaunchName = null
+      val map = Arguments.createMap()
+      map.putString("conversationId", pendingConv)
+      map.putString("otherUsername", pendingName ?: "Chat")
+      promise.resolve(map)
+      return
+    }
+    val intent = getCurrentActivity()?.intent
     val conv = intent?.getStringExtra(EXTRA_CONV)
+      ?: intent?.getStringExtra("conversationId")
     if (conv.isNullOrEmpty()) {
       promise.resolve(null)
       return
     }
     val map = Arguments.createMap()
     map.putString("conversationId", conv)
-    map.putString("otherUsername", intent.getStringExtra(EXTRA_NAME) ?: "Chat")
-    intent.removeExtra(EXTRA_CONV)
+    map.putString(
+      "otherUsername",
+      intent?.getStringExtra(EXTRA_NAME) ?: intent?.getStringExtra("otherUsername") ?: "Chat"
+    )
+    intent?.removeExtra(EXTRA_CONV)
     promise.resolve(map)
   }
 
@@ -164,12 +179,21 @@ class LocalPushModule(private val reactContext: ReactApplicationContext) :
     const val GROUP_KEY = "chapp.messages"
     const val EXTRA_CONV = "conversationId"
     const val EXTRA_NAME = "otherUsername"
-    private const val MAX_LINES = 8
+    private const val MAX_LINES = 20
 
     data class Line(val id: String, val body: String, val time: Long)
 
     private val history = HashMap<String, MutableList<Line>>()
     private val names = HashMap<String, String>()
+    @Volatile
+    var pendingLaunchConv: String? = null
+    @Volatile
+    var pendingLaunchName: String? = null
+
+    fun stashLaunch(conversationId: String, otherUsername: String) {
+      pendingLaunchConv = conversationId
+      pendingLaunchName = otherUsername
+    }
 
     fun displayName(raw: String): String {
       val s = raw.trim()

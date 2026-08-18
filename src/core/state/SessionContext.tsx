@@ -14,7 +14,7 @@ import {
   LoginOtpRequired,
   LoginResponse,
 } from '../api/endpoints';
-import { setTokens, setForceLogoutHandler, hasSessionTokens } from '../api/client';
+import { setTokens, setForceLogoutHandler, hasSessionTokens, refreshIfExpiringSoon } from '../api/client';
 import { saveSession, loadSession, clearSession } from '../storage';
 import { getDeviceInfo } from '../deviceInfo';
 import { connectSocket, disconnectSocket } from '../socket';
@@ -128,7 +128,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     const tick = () => {
       if (!hasSessionTokens()) return;
-      void api.checkSession().catch(() => {
+      void refreshIfExpiringSoon().then(() => api.checkSession()).catch(() => {
         // Hard 401s still sign out via the force-logout handler.
         // Network / expired-token refresh failures are retried on the next tick.
       });

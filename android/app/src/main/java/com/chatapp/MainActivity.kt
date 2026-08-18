@@ -27,9 +27,14 @@ class MainActivity : ReactActivity() {
   }
 
   private fun emitOpenChat(intent: Intent?) {
-    val conv = intent?.getStringExtra(LocalPushModule.EXTRA_CONV) ?: return
+    val conv = intent?.getStringExtra(LocalPushModule.EXTRA_CONV)
+      ?: intent?.getStringExtra("conversationId")
+      ?: return
     if (conv.isEmpty()) return
-    val name = intent.getStringExtra(LocalPushModule.EXTRA_NAME) ?: "Chat"
+    val name = intent.getStringExtra(LocalPushModule.EXTRA_NAME)
+      ?: intent.getStringExtra("otherUsername")
+      ?: "Chat"
+    LocalPushModule.stashLaunch(conv, name)
     val ctx = reactHost?.currentReactContext ?: return
     val payload = Arguments.createMap().apply {
       putString("conversationId", conv)

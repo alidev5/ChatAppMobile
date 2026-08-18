@@ -151,6 +151,9 @@ export async function saveLocalFileToPhone(opts: {
 
 /** Save a chat image / video / file to phone storage (WhatsApp-style download). */
 export async function saveMediaToPhone(media: SaveableMedia): Promise<SaveResult> {
+  if (isSavedToPhone(media)) {
+    return { path: '', uri: '', folderLabel: 'Downloads' };
+  }
   const from = sourceUri(media);
   if (!from) throw new Error('File is not available on this phone');
   await ensureWritePermission();
@@ -177,5 +180,22 @@ export async function saveMediaToPhone(media: SaveableMedia): Promise<SaveResult
     // Gallery scan is best-effort
   }
   const uri = dest.startsWith('file://') ? dest : `file://${dest}`;
+  markSavedToPhone(media);
   return { path: dest, uri, folderLabel };
+}
+
+const savedKeys = new Set<string>();
+
+function mediaSaveKey(media: { id?: string; mediaUrl?: string | null }): string {
+  return String(media.id || media.mediaUrl || '');
+}
+
+export function markSavedToPhone(media: { id?: string; mediaUrl?: string | null }) {
+  const key = mediaSaveKey(media);
+  if (key) savedKeys.add(key);
+}
+
+export function isSavedToPhone(media: SaveableMedia): boolean {
+  const key = mediaSaveKey(media);
+  return !!key && savedKeys.has(key);
 }

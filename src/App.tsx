@@ -7,7 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from './core/state/SessionContext';
 import { ChatProvider } from './core/state/ChatContext';
 import { P2pProvider } from './core/p2p/P2pContext';
-import { setPushOpenHandler, consumeLaunchChat } from './core/push/fcm';
+import { setPushOpenHandler, consumeLaunchChat, flushLaunchChat } from './core/push/fcm';
 import { ToastProvider } from './components/Toast';
 import { LoginScreen } from './auth/LoginScreen';
 import { SignupScreen } from './auth/SignupScreen';
@@ -74,7 +74,10 @@ function Router() {
   const { booting, user } = useSession();
 
   useEffect(() => {
-    if (!booting && user) flushPendingPushChat();
+    if (!booting && user) {
+      flushLaunchChat();
+      flushPendingPushChat();
+    }
   }, [booting, user]);
 
   if (booting) {

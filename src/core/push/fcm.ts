@@ -34,12 +34,16 @@ export function consumeLaunchChat() {
   const sub = DeviceEventEmitter.addListener('openChatFromNotification', (chat: OpenChat) => {
     if (chat?.conversationId) openChat(chat);
   });
+  flushLaunchChat();
+  return () => sub.remove();
+}
+
+export function flushLaunchChat() {
   localPush?.getLaunchChat?.()
     .then(chat => {
       if (chat?.conversationId) openChat(chat);
     })
     .catch(() => {});
-  return () => sub.remove();
 }
 
 type LocalPushNative = {
@@ -210,6 +214,10 @@ function attachListeners() {
     });
     messaging().onMessage(async (remote: RemoteMsg) => {
       showLocalPush(remote);
+      const messageId = remote?.data?.messageId;
+      if (messageId) {
+        api.markDeliveredRest(messageId).catch(() => {});
+      }
     });
     messaging().onNotificationOpenedApp((remote: RemoteMsg) => {
       const conversationId = remote?.data?.conversationId;

@@ -28,6 +28,7 @@ import {
 import { useSession } from './SessionContext';
 import { getP2pLocalUri, rememberP2pFile, startP2pSend } from '../p2p/engine';
 import { p2pMediaUrl, p2pTransferIdFromUrl } from '../p2p/types';
+import { markSavedToPhone } from '../media/saveToDevice';
 
 export type LocalMessage = ChatMessage & {
   pending?: boolean;
@@ -626,7 +627,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     async (conversationId: string, media: LocalMediaInput & { size: number }) => {
       if (!user) return;
       if (!isSocketConnected()) {
-        throw new Error('Both of you need to be online for a direct send');
+        throw new Error('Direct send needs a live connection. Stay in the app and try again.');
       }
       const transferId = `p2p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
       const clientMsgId = randomClientId();
@@ -691,6 +692,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const mediaUrl = p2pMediaUrl(info.transferId);
 
       if (info.direction === 'receive') {
+        markSavedToPhone({ id: `recv_${info.transferId}`, mediaUrl });
         setMessagesByConv(prev => {
           const list = prev[info.conversationId] || [];
           const patched = list.map(m =>

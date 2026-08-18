@@ -107,6 +107,26 @@ export async function tryRefreshTokens(): Promise<RefreshOutcome> {
   return refreshPromise;
 }
 
+function jwtExpiryMs(token: string | null): number | null {
+  if (!token) return null;
+  try {
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const padded = part.replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(globalThis.atob(padded));
+    return typeof json.exp === 'number' ? json.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Refresh a couple of minutes before the access JWT dies so the socket stays up. */
+export async function refreshIfExpiringSoon(skewMs = 180_000): Promise<void> {
+  const exp = jwtExpiryMs(accessToken);
+  if (!exp || exp - Date.now() > skewMs) return;
+  await tryRefreshTokens();
+}
+
 /** Clear local auth and notify the session layer (login screen). Safe to call repeatedly. */
 export async function triggerForceLogout(reason?: string) {
   if (forceLogoutInFlight) return;

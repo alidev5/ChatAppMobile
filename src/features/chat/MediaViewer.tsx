@@ -18,7 +18,7 @@ import {
   exists,
 } from '@dr.pogodin/react-native-fs';
 import type { LocalMessage } from '../../core/state/ChatContext';
-import { saveMediaToPhone } from '../../core/media/saveToDevice';
+import { saveMediaToPhone, isSavedToPhone } from '../../core/media/saveToDevice';
 import { useToast } from '../../components/Toast';
 import { colors, spacing } from '../../theme';
 
@@ -88,6 +88,7 @@ export function MediaViewer({
   const { showToast } = useToast();
   const [videoError, setVideoError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const uri = message ? mediaUri(message) : null;
   const isVideo =
     message?.type === 'video' || (message?.mediaMimeType || '').startsWith('video/');
@@ -95,14 +96,20 @@ export function MediaViewer({
   useEffect(() => {
     setVideoError(false);
     setSaving(false);
+    setSaved(message ? isSavedToPhone(message) : false);
   }, [message?.id]);
 
   const onDownload = async () => {
     if (!message || saving) return;
+    if (saved) {
+      showToast('Already saved', 'This file is already on your phone', 'info');
+      return;
+    }
     setSaving(true);
     try {
-      const saved = await saveMediaToPhone(message);
-      showToast('Saved', `Saved to ${saved.folderLabel}`, 'success');
+      const result = await saveMediaToPhone(message);
+      setSaved(true);
+      showToast('Saved', `Saved to ${result.folderLabel}`, 'success');
     } catch (err) {
       showToast(
         'Could not save',
@@ -139,7 +146,7 @@ export function MediaViewer({
               <ActivityIndicator color="#fff" size="small" />
             ) : (
               <View style={styles.downloadCircle}>
-                <Text style={styles.downloadGlyph}>↓</Text>
+                <Text style={styles.downloadGlyph}>{saved ? '✓' : '↓'}</Text>
               </View>
             )}
           </Pressable>
