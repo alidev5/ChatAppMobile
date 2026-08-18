@@ -272,8 +272,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       upsertIncoming(message);
       const convId = String(message.conversationId);
       const fromOther = String(message.senderId) !== String(user.id);
+      let otherUsername = 'Chat';
       setConversations(prev => {
         const existing = prev.find(c => c.id === convId);
+        if (existing?.otherUsername) otherUsername = existing.otherUsername;
         const lastMessage = {
           id: message.id,
           type: message.type,
@@ -300,6 +302,21 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           ...prev.filter(c => c.id !== convId),
         ];
       });
+      if (fromOther) {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          require('../push/fcm').notifyIncomingMessage({
+            conversationId: convId,
+            otherUsername,
+            type: message.type,
+            content: message.content,
+            mediaName: message.mediaName,
+            id: message.id,
+          });
+        } catch {
+          // FCM is optional
+        }
+      }
       if (fromOther && message.id) {
         if (!deliveredSent.current.has(message.id)) {
           deliveredSent.current.add(message.id);

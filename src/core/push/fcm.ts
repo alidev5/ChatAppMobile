@@ -1,8 +1,8 @@
-import { AppState, NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import { AppState, DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { api } from '../api/endpoints';
 import { emitFcmToken } from '../socket';
 
-type OpenChat = { conversationId: string; otherUsername: string };
+export type OpenChat = { conversationId: string; otherUsername: string };
 type RemoteMsg = {
   notification?: { title?: string; body?: string };
   data?: Record<string, string>;
@@ -19,8 +19,105 @@ export function setPushOpenHandler(fn: ((chat: OpenChat) => void) | null) {
   onOpenChat = fn;
 }
 
+function openChat(chat: OpenChat) {
+  const conversationId = String(chat.conversationId || '');
+  if (!conversationId) return;
+  localPush?.cancel?.(conversationId);
+  onOpenChat?.({
+    conversationId,
+    otherUsername: displayName(chat.otherUsername),
+  });
+}
+
+export function consumeLaunchChat() {
+  const sub = DeviceEventEmitter.addListener('openChatFromNotification', (chat: OpenChat) => {
+    if (chat?.conversationId) openChat(chat);
+  });
+  localPush?.getLaunchChat?.()
+    .then(chat => {
+      if (chat?.conversationId) openChat(chat);
+    })
+    .catch(() => {});
+  return () => sub.remove();
+}
+
+type LocalPushNative = {
+  show?: (
+    title: string,
+    body: string,
+    conversationId: string,
+    otherUsername: string,
+    messageId: string
+  ) => void;
+  cancel?: (conversationId: string) => void;
+  cancelAll?: () => void;
+  getLaunchChat?: () => Promise<OpenChat | null>;
+  getFcmToken?: () => Promise<string>;
+};
+
+const localPush = NativeModules.LocalPush as LocalPushNative | undefined;
+
+function displayName(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (s.startsWith('@')) return s.slice(1) || 'Someone';
+  return s || 'Someone';
+}
+
+function previewFromMessage(msg: {
+  type?: string;
+  content?: string | null;
+  mediaName?: string | null;
+}): string {
+  if (msg.type === 'image') return 'Photo';
+  if (msg.type === 'video') return 'Video';
+  if (msg.type === 'file') return msg.mediaName || 'File';
+  const text = String(msg.content || '').replace(/\s+/g, ' ').trim();
+  return text || 'New message';
+}
+
 export function setActiveConversationForPush(conversationId: string | null) {
   activeConversationId = conversationId;
+  if (conversationId) localPush?.cancel?.(conversationId);
+}
+
+export function clearAllNotifications() {
+  localPush?.cancelAll?.();
+}
+
+export function notifyIncomingMessage(msg: {
+  conversationId: string;
+  otherUsername: string;
+  type?: string;
+  content?: string | null;
+  mediaName?: string | null;
+  id?: string;
+}) {
+  const conversationId = String(msg.conversationId || '');
+  if (!conversationId) return;
+  if (activeConversationId && conversationId === activeConversationId) return;
+  if (AppState.currentState === 'active') return;
+  const name = displayName(msg.otherUsername);
+  showTray(name, previewFromMessage(msg), conversationId, name, String(msg.id || ''));
+}
+
+function showTray(
+  title: string,
+  body: string,
+  conversationId: string,
+  otherUsername: string,
+  messageId: string
+) {
+  try {
+    localPush?.show?.(
+      displayName(title),
+      body || 'New message',
+      conversationId,
+      displayName(otherUsername),
+      messageId
+    );
+  } catch (err) {
+    console.warn('[fcm] local notification failed', err);
+  }
 }
 
 export function flushPushTokenToSocket() {
@@ -40,16 +137,17 @@ function report(stage: string, error?: unknown) {
 function showLocalPush(remote: RemoteMsg) {
   const conversationId = remote?.data?.conversationId || '';
   if (conversationId && activeConversationId && conversationId === activeConversationId) {
+    localPush?.cancel?.(conversationId);
     return;
   }
-  const name = remote?.data?.otherUsername || '';
-  const title = remote?.notification?.title || (name ? `@${name}` : 'chapp');
-  const body = remote?.notification?.body || 'New message';
-  try {
-    NativeModules.LocalPush?.show(title, body, conversationId, name || 'Chat');
-  } catch (err) {
-    console.warn('[fcm] local notification failed', err);
+  if (AppState.currentState === 'active') {
+    if (conversationId) localPush?.cancel?.(conversationId);
+    return;
   }
+  const name = displayName(remote?.data?.otherUsername || remote?.notification?.title);
+  const body =
+    remote?.data?.body || remote?.notification?.body || 'New message';
+  showTray(name, body, conversationId, name, remote?.data?.messageId || '');
 }
 
 async function requestNotifyPermission(): Promise<void> {
@@ -112,16 +210,16 @@ function attachListeners() {
     });
     messaging().onNotificationOpenedApp((remote: RemoteMsg) => {
       const conversationId = remote?.data?.conversationId;
-      const otherUsername = remote?.data?.otherUsername || 'Chat';
-      if (conversationId && onOpenChat) onOpenChat({ conversationId, otherUsername });
+      const otherUsername = displayName(remote?.data?.otherUsername || 'Chat');
+      if (conversationId) openChat({ conversationId, otherUsername });
     });
     messaging()
       .getInitialNotification()
       .then((initial: RemoteMsg | null) => {
-        if (initial?.data?.conversationId && onOpenChat) {
-          onOpenChat({
+        if (initial?.data?.conversationId) {
+          openChat({
             conversationId: String(initial.data.conversationId),
-            otherUsername: String(initial.data.otherUsername || 'Chat'),
+            otherUsername: displayName(initial.data.otherUsername || 'Chat'),
           });
         }
       })
@@ -178,11 +276,9 @@ export async function registerPushToken(): Promise<void> {
 export function listenForPushTokenRefresh(): () => void {
   const sub = AppState.addEventListener('change', state => {
     if (state === 'active') {
-      if (lastUploadedToken) {
-        emitFcmToken(lastUploadedToken);
-        return;
-      }
-      void registerPushToken();
+      clearAllNotifications();
+      if (lastUploadedToken) emitFcmToken(lastUploadedToken);
+      else void registerPushToken();
     }
   });
   return () => sub.remove();

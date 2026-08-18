@@ -10,14 +10,23 @@ try {
   // Must be registered before the app component — required for background FCM.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const messaging = require('@react-native-firebase/messaging').default;
-  messaging().setBackgroundMessageHandler(async (remote) => {
+  messaging().setBackgroundMessageHandler(async remote => {
     const data = remote?.data || {};
-    const title = remote?.notification?.title || (data.otherUsername ? `@${data.otherUsername}` : 'chapp');
-    const body = remote?.notification?.body || 'New message';
+    const name = String(data.otherUsername || remote?.notification?.title || 'Someone').replace(
+      /^@/,
+      ''
+    );
+    const body = data.body || remote?.notification?.body || 'New message';
     try {
-      NativeModules.LocalPush?.show(title, body, data.conversationId || '', data.otherUsername || 'Chat');
+      NativeModules.LocalPush?.show(
+        name,
+        body,
+        data.conversationId || '',
+        name,
+        data.messageId || ''
+      );
     } catch {
-      // Headless display is best-effort; the FCM notification payload still shows in the tray.
+      // Headless display is best-effort.
     }
   });
 } catch {

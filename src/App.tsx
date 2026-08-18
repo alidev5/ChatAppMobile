@@ -7,7 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from './core/state/SessionContext';
 import { ChatProvider } from './core/state/ChatContext';
 import { P2pProvider } from './core/p2p/P2pContext';
-import { setPushOpenHandler } from './core/push/fcm';
+import { setPushOpenHandler, consumeLaunchChat } from './core/push/fcm';
 import { ToastProvider } from './components/Toast';
 import { LoginScreen } from './auth/LoginScreen';
 import { SignupScreen } from './auth/SignupScreen';
@@ -44,6 +44,23 @@ export type RootStackParamList = {
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
+let pendingPushChat: { conversationId: string; otherUsername: string } | null = null;
+
+function goToChatFromPush(chat: { conversationId: string; otherUsername: string }) {
+  if (navigationRef.isReady()) {
+    navigationRef.navigate('Chat', chat);
+  } else {
+    pendingPushChat = chat;
+  }
+}
+
+function flushPendingPushChat() {
+  if (!pendingPushChat || !navigationRef.isReady()) return;
+  const chat = pendingPushChat;
+  pendingPushChat = null;
+  navigationRef.navigate('Chat', chat);
+}
+
 const navTheme = {
   ...DefaultTheme,
   colors: {
@@ -55,6 +72,10 @@ const navTheme = {
 
 function Router() {
   const { booting, user } = useSession();
+
+  useEffect(() => {
+    if (!booting && user) flushPendingPushChat();
+  }, [booting, user]);
 
   if (booting) {
     return (
@@ -114,12 +135,12 @@ function Router() {
 
 export default function App() {
   useEffect(() => {
-    setPushOpenHandler(chat => {
-      if (navigationRef.isReady()) {
-        navigationRef.navigate('Chat', chat);
-      }
-    });
-    return () => setPushOpenHandler(null);
+    setPushOpenHandler(goToChatFromPush);
+    const stop = consumeLaunchChat();
+    return () => {
+      setPushOpenHandler(null);
+      stop();
+    };
   }, []);
 
   return (
@@ -129,7 +150,11 @@ export default function App() {
         <SessionProvider>
           <ChatProvider>
             <P2pProvider>
-              <NavigationContainer ref={navigationRef} theme={navTheme}>
+              <NavigationContainer
+                ref={navigationRef}
+                theme={navTheme}
+                onReady={() => flushPendingPushChat()}
+              >
                 <Router />
               </NavigationContainer>
             </P2pProvider>
