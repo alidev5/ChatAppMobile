@@ -18,6 +18,8 @@ import {
   exists,
 } from '@dr.pogodin/react-native-fs';
 import type { LocalMessage } from '../../core/state/ChatContext';
+import { saveMediaToPhone } from '../../core/media/saveToDevice';
+import { useToast } from '../../components/Toast';
 import { colors, spacing } from '../../theme';
 
 function mediaUri(message: LocalMessage): string | null {
@@ -83,14 +85,34 @@ export function MediaViewer({
   message: LocalMessage | null;
   onClose: () => void;
 }) {
+  const { showToast } = useToast();
   const [videoError, setVideoError] = useState(false);
+  const [saving, setSaving] = useState(false);
   const uri = message ? mediaUri(message) : null;
   const isVideo =
     message?.type === 'video' || (message?.mediaMimeType || '').startsWith('video/');
 
   useEffect(() => {
     setVideoError(false);
+    setSaving(false);
   }, [message?.id]);
+
+  const onDownload = async () => {
+    if (!message || saving) return;
+    setSaving(true);
+    try {
+      const saved = await saveMediaToPhone(message);
+      showToast('Saved', `Saved to ${saved.folderLabel}`, 'success');
+    } catch (err) {
+      showToast(
+        'Could not save',
+        err instanceof Error ? err.message : 'Try again',
+        'danger'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <Modal
@@ -107,7 +129,20 @@ export function MediaViewer({
           <Text style={styles.title} numberOfLines={1}>
             {message?.mediaName || (isVideo ? 'Video' : 'Photo')}
           </Text>
-          <View style={{ width: 64 }} />
+          <Pressable
+            onPress={onDownload}
+            hitSlop={12}
+            disabled={saving}
+            style={styles.downloadBtn}
+            accessibilityLabel="Download">
+            {saving ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <View style={styles.downloadCircle}>
+                <Text style={styles.downloadGlyph}>↓</Text>
+              </View>
+            )}
+          </Pressable>
         </SafeAreaView>
 
         <View style={styles.body}>
@@ -164,6 +199,26 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  downloadBtn: {
+    width: 64,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  downloadCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  downloadGlyph: {
+    color: '#fff',
+    fontSize: 20,
+    fontWeight: '700',
+    marginTop: -2,
   },
   title: {
     flex: 1,

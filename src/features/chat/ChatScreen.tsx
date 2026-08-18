@@ -35,6 +35,8 @@ import {
 } from '../../core/socket';
 import { Avatar } from '../../components/ui';
 import { ChevronLeftIcon, MoreIcon, PlusIcon, SendIcon } from '../../components/icons';
+import { useToast } from '../../components/Toast';
+import { saveMediaToPhone } from '../../core/media/saveToDevice';
 import { colors, radius, spacing } from '../../theme';
 import { MediaViewer, OpeningOverlay, openDocument, isVisualMedia } from './MediaViewer';
 
@@ -137,6 +139,47 @@ function buildRows(messages: LocalMessage[], myId: string | undefined): Row[] {
   return rows.reverse();
 }
 
+function ChipDownloadButton({
+  message,
+  light,
+}: {
+  message: LocalMessage;
+  light?: boolean;
+}) {
+  const { showToast } = useToast();
+  const [saving, setSaving] = useState(false);
+  if (message.pending || message.uploading || message.failed) return null;
+
+  return (
+    <Pressable
+      onPress={async e => {
+        e.stopPropagation?.();
+        if (saving) return;
+        setSaving(true);
+        try {
+          const saved = await saveMediaToPhone(message);
+          showToast('Saved', `Saved to ${saved.folderLabel}`, 'success');
+        } catch (err) {
+          showToast(
+            'Could not save',
+            err instanceof Error ? err.message : 'Try again',
+            'danger'
+          );
+        } finally {
+          setSaving(false);
+        }
+      }}
+      hitSlop={8}
+      style={[styles.chipDownload, light && styles.chipDownloadLight]}>
+      {saving ? (
+        <ActivityIndicator color={light ? '#fff' : colors.primary} size="small" />
+      ) : (
+        <Text style={[styles.chipDownloadGlyph, light && { color: '#fff' }]}>↓</Text>
+      )}
+    </Pressable>
+  );
+}
+
 function MediaThumb({
   message,
   onRetry,
@@ -182,6 +225,11 @@ function MediaThumb({
       {showRetry ? (
         <View style={styles.mediaOverlay}>
           <Text style={styles.retryOverlayText}>Tap to retry</Text>
+        </View>
+      ) : null}
+      {!showSpinner && !showRetry && uri ? (
+        <View style={styles.mediaDownloadWrap} pointerEvents="box-none">
+          <ChipDownloadButton message={message} light />
         </View>
       ) : null}
     </Pressable>
@@ -234,6 +282,7 @@ function FileChip({
         ) : null}
         {message.failed ? <Text style={styles.fileRetry}>Tap to retry</Text> : null}
       </View>
+      <ChipDownloadButton message={message} light={isMine} />
     </Pressable>
   );
 }
@@ -1329,6 +1378,28 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 22,
     marginLeft: 3,
+  },
+  mediaDownloadWrap: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+  },
+  chipDownload: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipDownloadLight: {
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  chipDownloadGlyph: {
+    color: colors.primary,
+    fontSize: 18,
+    fontWeight: '800',
+    marginTop: -1,
   },
   retryOverlayText: {
     color: '#fff',

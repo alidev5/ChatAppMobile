@@ -11,6 +11,7 @@ import {
   appendFile,
 } from '@dr.pogodin/react-native-fs';
 import { emitP2pSignal } from '../socket';
+import { saveLocalFileToPhone } from '../media/saveToDevice';
 import type { P2pIncoming, P2pProgress, P2pSignal } from './types';
 
 const CHUNK = 16 * 1024;
@@ -259,7 +260,17 @@ async function onChannelMessage(data: unknown) {
       return;
     }
     if (msg.t === 'eof' && s.outPath) {
-      const localUri = s.outPath.startsWith('file://') ? s.outPath : `file://${s.outPath}`;
+      let localUri = s.outPath.startsWith('file://') ? s.outPath : `file://${s.outPath}`;
+      try {
+        const saved = await saveLocalFileToPhone({
+          path: s.outPath,
+          fileName: s.fileName,
+          mime: s.mime,
+        });
+        localUri = saved.uri;
+      } catch {
+        // Keep the cache copy if public storage is unavailable.
+      }
       rememberP2pFile(s.transferId, localUri);
       handlers?.onComplete({
         conversationId: s.conversationId,

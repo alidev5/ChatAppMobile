@@ -67,7 +67,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
           showToast('Saved locally', 'Could not post the chat bubble', 'danger');
         });
         showToast(
-          info.direction === 'send' ? 'Sent directly' : 'Received',
+          info.direction === 'send' ? 'Sent directly' : 'Saved to your phone',
           info.fileName,
           'success'
         );
