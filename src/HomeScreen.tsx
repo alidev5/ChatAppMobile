@@ -10,20 +10,12 @@ import { SearchScreen } from './features/search/SearchScreen';
 import { ChatIcon, PeopleIcon, SearchIcon, SettingsIcon } from './components/icons';
 import { Avatar } from './components/ui';
 import { useToast } from './components/Toast';
-import { spacing, radius, type ColorTokens } from './theme';
-import { useColors, useThemedStyles } from './ThemeContext';
+import { colors, spacing, radius } from './theme';
 import { api } from './core/api/endpoints';
 import { setForegroundSurface } from './core/push/fcm';
-import {
-  onFriendAccepted,
-  onFriendRequest,
-  onFriendRequestGone,
-  onSocketConnect,
-} from './core/socket';
 import type { ConversationSummary } from './core/api/endpoints';
 
 const NOTIFICATION_POLL_MS = 8000;
-const FRIEND_REQUEST_POLL_MS = 20000;
 
 type Tab = 'chats' | 'friends' | 'search';
 
@@ -44,25 +36,19 @@ export function HomeScreen({
   onOpenDevices,
   onOpenBlocked,
   onOpenSecurity,
-  onOpenPrivacy,
 }: {
   onOpenConversation: (conversation: ConversationSummary) => void;
   onOpenDevices: () => void;
   onOpenBlocked: () => void;
   onOpenSecurity: () => void;
-  onOpenPrivacy: () => void;
 }) {
   const { user, logout } = useSession();
   const { refreshConversations } = useChat();
   const { showToast } = useToast();
-  const colors = useColors();
-  const styles = useThemedStyles(makeStyles);
   const homeFocused = useIsFocused();
   const [tab, setTab] = useState<Tab>('chats');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [friendRequestCount, setFriendRequestCount] = useState(0);
   const shownRef = useRef(new Set<string>());
-  const friendToastShown = useRef(new Set<string>());
 
   const pollNotifications = useCallback(async () => {
     try {
@@ -90,56 +76,12 @@ export function HomeScreen({
     }
   }, [showToast]);
 
-  const refreshFriendRequests = useCallback(async () => {
-    try {
-      const reqs = await api.getFriendRequests();
-      setFriendRequestCount(reqs.incoming.length);
-    } catch {
-      // keep last known badge
-    }
-  }, []);
-
   useEffect(() => {
     if (!user) return;
     pollNotifications();
     const interval = setInterval(pollNotifications, NOTIFICATION_POLL_MS);
     return () => clearInterval(interval);
   }, [user, pollNotifications]);
-
-  useEffect(() => {
-    if (!user) {
-      setFriendRequestCount(0);
-      return;
-    }
-    void refreshFriendRequests();
-    const interval = setInterval(refreshFriendRequests, FRIEND_REQUEST_POLL_MS);
-    const unsubConnect = onSocketConnect(() => {
-      void refreshFriendRequests();
-    });
-    const unsubReq = onFriendRequest(data => {
-      void refreshFriendRequests();
-      const key = String(data?.id || '');
-      if (key && !friendToastShown.current.has(key)) {
-        friendToastShown.current.add(key);
-        const who = data.fromUsername ? `@${data.fromUsername}` : 'Someone';
-        showToast('Friend request', `${who} wants to connect`, 'success');
-      }
-    });
-    const unsubGone = onFriendRequestGone(() => {
-      void refreshFriendRequests();
-    });
-    const unsubAccepted = onFriendAccepted(() => {
-      void refreshFriendRequests();
-      void refreshConversations().catch(() => {});
-    });
-    return () => {
-      clearInterval(interval);
-      unsubConnect();
-      unsubReq();
-      unsubGone();
-      unsubAccepted();
-    };
-  }, [user, refreshFriendRequests, refreshConversations, showToast]);
 
   useEffect(() => {
     if (!user) return;
@@ -149,8 +91,7 @@ export function HomeScreen({
   useEffect(() => {
     if (!homeFocused) return;
     setForegroundSurface(tab === 'chats' ? 'chats' : 'other');
-    if (tab === 'friends') void refreshFriendRequests();
-  }, [homeFocused, tab, refreshFriendRequests]);
+  }, [homeFocused, tab]);
 
   const onLogout = () => {
     setMenuOpen(false);
@@ -180,24 +121,19 @@ export function HomeScreen({
         {tab === 'chats' ? (
           <ConversationsScreen onOpenConversation={onOpenConversation} />
         ) : tab === 'friends' ? (
-          <FriendsScreen
-            onOpenConversation={onOpenConversation}
-            onIncomingCountChange={setFriendRequestCount}
-          />
+          <FriendsScreen onOpenConversation={onOpenConversation} />
         ) : (
-          <SearchScreen onOpenConversation={onOpenConversation} />
+          <SearchScreen />
         )}
       </View>
 
       <View style={styles.tabBar}>
         {TABS.map(({ key, label, Icon }) => {
           const active = tab === key;
-          const showDot = key === 'friends' && friendRequestCount > 0;
           return (
             <Pressable key={key} style={styles.tabItem} onPress={() => setTab(key)}>
               <View style={[styles.tabIconWrap, active && styles.tabIconWrapActive]}>
                 <Icon color={active ? colors.primary : colors.textMuted} size={21} />
-                {showDot ? <View style={styles.tabDot} /> : null}
               </View>
               <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{label}</Text>
             </Pressable>
@@ -233,14 +169,6 @@ export function HomeScreen({
             <Pressable
               onPress={() => {
                 setMenuOpen(false);
-                onOpenPrivacy();
-              }}
-              style={({ pressed }) => [styles.sheetItem, pressed && styles.sheetItemPressed]}>
-              <Text style={styles.sheetItemText}>Privacy</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setMenuOpen(false);
                 onOpenSecurity();
               }}
               style={({ pressed }) => [styles.sheetItem, pressed && styles.sheetItemPressed]}>
@@ -267,11 +195,10 @@ export function HomeScreen({
   );
 }
 
-function makeStyles(c: ColorTokens) {
-  return StyleSheet.create({
+const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   brandBar: {
     flexDirection: 'row',
@@ -279,9 +206,9 @@ function makeStyles(c: ColorTokens) {
     justifyContent: 'space-between',
     minHeight: 52,
     paddingHorizontal: 20,
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: c.border,
+    borderBottomColor: colors.border,
   },
   brandSide: {
     width: 32,
@@ -294,7 +221,7 @@ function makeStyles(c: ColorTokens) {
     textAlign: 'center',
     fontSize: 26,
     fontWeight: '800',
-    color: c.primary,
+    color: colors.primary,
     letterSpacing: -0.8,
     textTransform: 'lowercase',
   },
@@ -308,18 +235,18 @@ function makeStyles(c: ColorTokens) {
   pageTitle: {
     fontSize: 28,
     fontWeight: '700',
-    color: c.textPrimary,
+    color: colors.textPrimary,
     letterSpacing: -0.7,
     paddingHorizontal: 20,
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: c.border,
+    borderTopColor: colors.border,
     paddingTop: 8,
     paddingBottom: 6,
   },
@@ -334,29 +261,18 @@ function makeStyles(c: ColorTokens) {
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
+    overflow: 'hidden',
   },
   tabIconWrapActive: {
-    backgroundColor: c.primarySoft,
-  },
-  tabDot: {
-    position: 'absolute',
-    top: 2,
-    right: 8,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: c.success,
-    borderWidth: 1.5,
-    borderColor: c.surface,
+    backgroundColor: colors.primarySoft,
   },
   tabLabel: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: c.textMuted,
+    color: colors.textMuted,
   },
   tabLabelActive: {
-    color: c.primary,
+    color: colors.primary,
   },
   sheetBackdrop: {
     flex: 1,
@@ -364,7 +280,7 @@ function makeStyles(c: ColorTokens) {
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     paddingHorizontal: spacing.lg,
@@ -376,7 +292,7 @@ function makeStyles(c: ColorTokens) {
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: c.borderStrong,
+    backgroundColor: colors.borderStrong,
     marginBottom: spacing.md,
   },
   sheetItem: {
@@ -385,23 +301,22 @@ function makeStyles(c: ColorTokens) {
     borderRadius: radius.md,
   },
   sheetItemPressed: {
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   sheetItemText: {
     fontSize: 17,
     fontWeight: '600',
-    color: c.textPrimary,
+    color: colors.textPrimary,
   },
   sheetCancel: {
     marginTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: c.border,
+    borderTopColor: colors.border,
   },
   sheetCancelText: {
     fontSize: 17,
     fontWeight: '600',
-    color: c.textSecondary,
+    color: colors.textSecondary,
     textAlign: 'center',
   },
-  });
-}
+});

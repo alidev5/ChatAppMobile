@@ -31,21 +31,14 @@ class MainApplication : Application(), ReactApplication {
       // google-services.json missing — FCM stays off
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val manager = getSystemService(NotificationManager::class.java)
-      try {
-        manager.deleteNotificationChannel("messages")
-      } catch (_: Exception) {
-        // old channel may not exist
-      }
       val channel = NotificationChannel(
-        "messages_v2",
+        "messages",
         "Messages",
         NotificationManager.IMPORTANCE_HIGH
       )
       channel.description = "Chat messages"
       channel.enableVibration(true)
-      channel.setShowBadge(true)
-      channel.lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+      val manager = getSystemService(NotificationManager::class.java)
       manager.createNotificationChannel(channel)
     }
     loadReactNative(this)

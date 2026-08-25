@@ -44,25 +44,25 @@ export function E2eProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       try {
         const local = await loadE2eStore();
-        if (cancelled) return;
-        if (local) {
-          setStore(local);
-          setStatus('ready');
-        }
         const remote = await api.getMyE2e();
         if (cancelled) return;
         if (local && remote.publicKey && local.current.publicKey === remote.publicKey) {
+          setStore(local);
+          setStatus('ready');
           return;
         }
         if (local && !remote.publicKey) {
           await api.putMyE2e(local.current.publicKey, false);
+          if (cancelled) return;
+          setStore(local);
+          setStatus('ready');
           return;
         }
-        if (remote.publicKey && (!local || local.current.publicKey !== remote.publicKey)) {
+        if (remote.publicKey) {
           setStatus('restore');
           return;
         }
-        if (!local) setStatus('setup');
+        setStatus('setup');
       } catch {
         if (cancelled) return;
         const local = await loadE2eStore();

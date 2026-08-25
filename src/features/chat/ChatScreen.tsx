@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
   AppState,
   FlatList,
   Image,
   KeyboardAvoidingView,
   Modal,
-  PanResponder,
   PermissionsAndroid,
   Platform,
   Pressable,
@@ -25,19 +23,11 @@ import {
   errorCodes,
   isErrorWithCode,
 } from '@react-native-documents/picker';
-import { useChat, LocalMessage, setPriorityChat } from '../../core/state/ChatContext';
+import { useChat, LocalMessage } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
-import { p2pTransferIdFromUrl, isIncomingP2p, formatBytes } from '../../core/p2p/types';
-import { useP2p } from '../../core/p2p/P2pContext';
+import { p2pTransferIdFromUrl, isIncomingP2p } from '../../core/p2p/types';
 import { ReceiptTicks } from '../../core/chat/ticks';
-import { api, ChatMessage, ReplyTo } from '../../core/api/endpoints';
-import { loadAccountCache } from '../../core/offline/localDb';
-import {
-  composerNoticeFor,
-  getCachedMessaging,
-  setCachedMessaging,
-  type MessagingStatus,
-} from '../../core/messaging';
+import { api, ChatMessage } from '../../core/api/endpoints';
 import {
   isSocketConnected,
   onSocketConnect,
@@ -60,7 +50,6 @@ import {
   MoreIcon,
   PhotoIcon,
   PlusIcon,
-  ReplyIcon,
   SendIcon,
   TrashIcon,
   VideoIcon,
@@ -74,17 +63,8 @@ import {
   displayMediaUri,
   isUnlockingMedia,
 } from '../../core/media/saveToDevice';
-import { radius, spacing, type ColorTokens } from '../../theme';
-import { useColors, useTheme, useThemedStyles } from '../../ThemeContext';
+import { colors, radius, spacing } from '../../theme';
 import { MediaViewer, OpeningOverlay, openDocument, isVisualMedia } from './MediaViewer';
-
-const ChatStylesContext = React.createContext<any>(null);
-
-function useChatStyles() {
-  const styles = React.useContext(ChatStylesContext);
-  if (!styles) throw new Error('Chat styles missing');
-  return styles;
-}
 
 function formatClock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -128,36 +108,8 @@ function progressPct(ratio?: number): number {
   return Math.round(clampProgress(ratio) * 100);
 }
 
-function p2pFailLabel(reason?: string | null): string {
-  const r = String(reason || '');
-  if (/declin/i.test(r)) return 'They declined';
-  if (/they cancelled/i.test(r)) return 'They cancelled';
-  if (/cancel/i.test(r)) return 'Cancelled';
-  return 'Failed';
-}
-
-function P2pCancelButton({
-  transferId,
-  light,
-}: {
-  transferId: string;
-  light?: boolean;
-}) {
-  const styles = useChatStyles();
-  const { cancelTransfer } = useP2p();
-  return (
-    <Pressable
-      onPress={() => cancelTransfer(transferId)}
-      hitSlop={10}
-      style={[styles.p2pCancelHit, !light && styles.p2pCancelHitPlain]}>
-      <Text style={light ? styles.p2pCancelLight : styles.p2pCancelDark}>Cancel</Text>
-    </Pressable>
-  );
-}
-
-function transferVerb(message: LocalMessage, isMine?: boolean): 'Waiting' | 'Sending' | 'Receiving' | 'Unlocking' {
+function transferVerb(message: LocalMessage, isMine?: boolean): 'Sending' | 'Receiving' | 'Unlocking' {
   if (isUnlockingMedia(message)) return 'Unlocking';
-  if (p2pTransferIdFromUrl(message.mediaUrl) && message.pending && !message.uploading) return 'Waiting';
   if (isIncomingP2p(message)) return 'Receiving';
   return isMine ? 'Sending' : 'Receiving';
 }
@@ -172,7 +124,6 @@ function ProgressLine({
   trackColor?: string;
 }) {
   const pct = progressPct(ratio);
-  const styles = useChatStyles();
   return (
     <View style={[styles.progressTrack, trackColor ? { backgroundColor: trackColor } : null]}>
       <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: color || '#fff' }]} />
@@ -227,208 +178,6 @@ function buildRows(messages: LocalMessage[], myId: string | undefined): Row[] {
   return rows.reverse();
 }
 
-function messageReplyPreview(message: LocalMessage): string {
-  if (message.deletedAt) return 'This message was deleted';
-  if (message.type === 'image') return 'Photo';
-  if (message.type === 'video') return 'Video';
-  if (message.type === 'file') return message.mediaName || 'File';
-  return String(message.content || '').replace(/\s+/g, ' ').trim().slice(0, 160) || 'Message';
-}
-
-function asReplyTo(
-  message: LocalMessage,
-  myUsername: string,
-  otherUsername: string,
-  myId: string
-): ReplyTo {
-  const mine = String(message.senderId) === String(myId);
-  return {
-    messageId: message.id,
-    senderUsername: mine ? myUsername : otherUsername,
-    type: message.type,
-    preview: messageReplyPreview(message),
-  };
-}
-
-function QuoteBlock({
-  replyTo,
-  isMine,
-  myUsername,
-  onPress,
-}: {
-  replyTo: ReplyTo;
-  isMine: boolean;
-  myUsername?: string;
-  onPress?: () => void;
-}) {
-  const colors = useColors();
-  const styles = useChatStyles();
-  const quotingSelf = !!myUsername && replyTo.senderUsername === myUsername;
-  const name = quotingSelf ? 'You' : replyTo.senderUsername;
-  const barColor = quotingSelf ? (isMine ? 'rgba(255,255,255,0.9)' : colors.success) : isMine ? '#C4C2FF' : colors.primary;
-  const nameColor = quotingSelf ? (isMine ? '#fff' : colors.success) : isMine ? '#E8E7FF' : colors.primary;
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={!onPress}
-      style={[styles.quoteBox, isMine ? styles.quoteMine : styles.quoteTheirs]}>
-      <View style={[styles.quoteBar, { backgroundColor: barColor }]} />
-      <View style={{ flex: 1 }}>
-        <Text style={[styles.quoteName, { color: nameColor }]} numberOfLines={1}>
-          {name}
-        </Text>
-        <Text
-          style={[styles.quotePreview, isMine ? styles.quotePreviewMine : styles.quotePreviewTheirs]}
-          numberOfLines={2}>
-          {replyTo.preview}
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
-function SwipeToReply({
-  enabled,
-  onReply,
-  children,
-}: {
-  enabled: boolean;
-  onReply: () => void;
-  children: React.ReactNode;
-}) {
-  const colors = useColors();
-  const styles = useChatStyles();
-  const tx = useRef(new Animated.Value(0)).current;
-  const onReplyRef = useRef(onReply);
-  onReplyRef.current = onReply;
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
-  const pan = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) =>
-        enabledRef.current && g.dx > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.35,
-      onPanResponderMove: (_, g) => {
-        tx.setValue(Math.max(0, Math.min(g.dx, 72)));
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dx > 48 || g.vx > 0.55) onReplyRef.current();
-        Animated.spring(tx, { toValue: 0, useNativeDriver: true, friction: 7 }).start();
-      },
-      onPanResponderTerminate: () => {
-        Animated.spring(tx, { toValue: 0, useNativeDriver: true, friction: 7 }).start();
-      },
-    })
-  ).current;
-  const iconOpacity = tx.interpolate({
-    inputRange: [0, 28, 52],
-    outputRange: [0, 0.55, 1],
-    extrapolate: 'clamp',
-  });
-  if (!enabled) return <>{children}</>;
-  return (
-    <View>
-      <Animated.View style={[styles.swipeReplyIcon, { opacity: iconOpacity }]} pointerEvents="none">
-        <ReplyIcon color={colors.primary} size={18} />
-      </Animated.View>
-      <Animated.View style={{ transform: [{ translateX: tx }] }} {...pan.panHandlers}>
-        {children}
-      </Animated.View>
-    </View>
-  );
-}
-
-function TypingDots() {
-  const styles = useChatStyles();
-  const d1 = useRef(new Animated.Value(0)).current;
-  const d2 = useRef(new Animated.Value(0)).current;
-  const d3 = useRef(new Animated.Value(0)).current;
-  const appear = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.spring(appear, { toValue: 1, useNativeDriver: true, friction: 7 }).start();
-    const bounce = (v: Animated.Value, delay: number) =>
-      Animated.loop(
-        Animated.sequence([
-          Animated.delay(delay),
-          Animated.timing(v, { toValue: 1, duration: 220, useNativeDriver: true }),
-          Animated.timing(v, { toValue: 0, duration: 220, useNativeDriver: true }),
-          Animated.delay(160),
-        ])
-      );
-    const a = bounce(d1, 0);
-    const b = bounce(d2, 140);
-    const c = bounce(d3, 280);
-    a.start();
-    b.start();
-    c.start();
-    return () => {
-      a.stop();
-      b.stop();
-      c.stop();
-    };
-  }, [appear, d1, d2, d3]);
-  const lift = (v: Animated.Value) => ({
-    transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }) }],
-  });
-  return (
-    <Animated.View
-      style={[
-        styles.typingRow,
-        {
-          opacity: appear,
-          transform: [
-            { translateY: appear.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) },
-            { scale: appear.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
-          ],
-        },
-      ]}>
-      <View style={styles.typingBubble}>
-        <Animated.View style={[styles.typingDot, lift(d1)]} />
-        <Animated.View style={[styles.typingDot, lift(d2)]} />
-        <Animated.View style={[styles.typingDot, lift(d3)]} />
-      </View>
-    </Animated.View>
-  );
-}
-
-function BubbleStamp({
-  isMine,
-  timeLabel,
-  edited,
-  showTicks,
-  status,
-  pending,
-  failed,
-}: {
-  isMine: boolean;
-  timeLabel: string;
-  edited?: boolean;
-  showTicks: boolean;
-  status?: LocalMessage['status'];
-  pending?: boolean;
-  failed?: boolean;
-}) {
-  const styles = useChatStyles();
-  return (
-    <View style={styles.bubbleStamp}>
-      {edited ? (
-        <Text style={[styles.editedLabel, isMine && styles.editedLabelMine]}>edited</Text>
-      ) : null}
-      <Text style={[styles.bubbleMeta, isMine ? styles.bubbleMetaMine : styles.bubbleMetaTheirs]}>
-        {timeLabel}
-      </Text>
-      {showTicks ? (
-        <ReceiptTicks
-          status={status}
-          pending={pending}
-          failed={failed}
-          size={15}
-          onDark={isMine}
-        />
-      ) : null}
-    </View>
-  );
-}
-
 function ChipDownloadButton({
   message,
   light,
@@ -436,8 +185,6 @@ function ChipDownloadButton({
   message: LocalMessage;
   light?: boolean;
 }) {
-  const colors = useColors();
-  const styles = useChatStyles();
   const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(() => isSavedToPhone(message));
@@ -486,45 +233,27 @@ function MediaThumb({
   message,
   onRetry,
   onOpen,
-  onSelect,
-  selectionMode,
   canRetry,
   isMine,
 }: {
   message: LocalMessage;
   onRetry: () => void;
   onOpen: () => void;
-  onSelect?: () => void;
-  selectionMode?: boolean;
   canRetry?: boolean;
   isMine?: boolean;
 }) {
-  const styles = useChatStyles();
-  const { progress } = useP2p();
   const uri = mediaUri(message);
   const isVideo = message.type === 'video' || (message.mediaMimeType || '').startsWith('video/');
-  const tid = p2pTransferIdFromUrl(message.mediaUrl);
-  const live = tid && progress?.transferId === tid ? progress : null;
-  const ratio = live && live.total > 0 ? live.sent / live.total : clampProgress(message.uploadProgress);
-  const transferring = !!(message.uploading || live);
-  const waiting = !!(message.pending && !transferring && !message.failed && tid);
-  const showSpinner = !!(waiting || transferring || isUnlockingMedia(message));
+  const showSpinner = !!(message.pending || message.uploading || isUnlockingMedia(message));
   const showRetry = !!message.failed && canRetry !== false;
-  const verb = transferring
-    ? live?.direction === 'receive' || isIncomingP2p(message)
-      ? 'Receiving'
-      : 'Sending'
-    : transferVerb(message, isMine);
-  const failLabel = p2pFailLabel(message.failReason);
-  const canCancel = !!(tid && (waiting || transferring) && !message.failed);
+  const ratio = clampProgress(message.uploadProgress);
+  const verb = transferVerb(message, isMine);
+
+  if (!uri && !showSpinner && !showRetry) return null;
 
   return (
     <Pressable
       onPress={() => {
-        if (selectionMode) {
-          onSelect?.();
-          return;
-        }
         if (showRetry) {
           onRetry();
           return;
@@ -532,19 +261,8 @@ function MediaThumb({
         if (showSpinner) return;
         onOpen();
       }}
-      onLongPress={() => onSelect?.()}
-      delayLongPress={350}
       style={styles.mediaWrap}>
-      {uri ? (
-        <Image
-          source={{ uri }}
-          style={styles.mediaImage}
-          resizeMode="cover"
-          pointerEvents="none"
-        />
-      ) : (
-        <View style={styles.mediaImage} pointerEvents="none" />
-      )}
+      {uri ? <Image source={{ uri }} style={styles.mediaImage} resizeMode="cover" /> : <View style={styles.mediaImage} />}
       {isVideo && !showSpinner && !showRetry ? (
         <View style={styles.playOverlay} pointerEvents="none">
           <View style={styles.playCircle}>
@@ -553,25 +271,16 @@ function MediaThumb({
         </View>
       ) : null}
       {showSpinner ? (
-        <View style={styles.mediaOverlay} pointerEvents="box-none">
-          {waiting ? (
-            <Text style={styles.progressPct}>Waiting…</Text>
-          ) : (
-            <>
-              <Text style={styles.progressPct}>
-                {verb} · {progressPct(ratio)}%
-                {live?.total ? ` · ${formatBytes(live.sent)}` : ''}
-              </Text>
-              <ProgressLine ratio={ratio} />
-            </>
-          )}
-          {canCancel && tid ? <P2pCancelButton transferId={tid} light /> : null}
+        <View style={styles.mediaOverlay}>
+          <Text style={styles.progressPct}>
+            {verb} · {progressPct(ratio)}%
+          </Text>
+          <ProgressLine ratio={ratio} />
         </View>
       ) : null}
       {showRetry ? (
-        <View style={styles.mediaOverlay} pointerEvents="none">
-          <Text style={styles.retryOverlayText}>{failLabel}</Text>
-          {canRetry !== false ? <Text style={styles.retryOverlayText}>Tap to retry</Text> : null}
+        <View style={styles.mediaOverlay}>
+          <Text style={styles.retryOverlayText}>Tap to retry</Text>
         </View>
       ) : null}
       {!showSpinner && !showRetry && uri && !isMine ? (
@@ -588,40 +297,18 @@ function FileChip({
   isMine,
   onOpen,
   onRetry,
-  onSelect,
-  selectionMode,
 }: {
   message: LocalMessage;
   isMine: boolean;
   onOpen: () => void;
   onRetry: () => void;
-  onSelect?: () => void;
-  selectionMode?: boolean;
 }) {
-  const colors = useColors();
-  const styles = useChatStyles();
-  const { progress } = useP2p();
   const canRetry = isMine && !!message.failed;
   const unlocking = isUnlockingMedia(message);
-  const tid = p2pTransferIdFromUrl(message.mediaUrl);
-  const live = tid && progress?.transferId === tid ? progress : null;
-  const transferring = !!(message.uploading || live);
-  const waiting = !!(message.pending && !transferring && !message.failed && tid);
-  const verb = transferring
-    ? live?.direction === 'receive' || isIncomingP2p(message)
-      ? 'Receiving'
-      : 'Sending'
-    : transferVerb(message, isMine);
-  const ratio = live && live.total > 0 ? live.sent / live.total : message.uploadProgress;
-  const failLabel = p2pFailLabel(message.failReason);
-  const canCancel = !!(tid && (waiting || transferring) && !message.failed);
+  const verb = transferVerb(message, isMine);
   return (
     <Pressable
       onPress={() => {
-        if (selectionMode) {
-          onSelect?.();
-          return;
-        }
         if (canRetry) {
           onRetry();
           return;
@@ -629,8 +316,6 @@ function FileChip({
         if (message.pending || message.uploading || unlocking) return;
         onOpen();
       }}
-      onLongPress={() => onSelect?.()}
-      delayLongPress={350}
       style={[styles.fileChip, isMine ? styles.fileChipMine : styles.fileChipTheirs]}>
       <View style={[styles.fileIconWrap, isMine && styles.fileIconWrapMine]}>
         <Text style={styles.fileIconText}>📄</Text>
@@ -641,37 +326,26 @@ function FileChip({
           numberOfLines={2}>
           {message.mediaName || 'File'}
         </Text>
-        {waiting ? (
-          <Text style={isMine ? styles.directLabelMine : styles.directLabelTheirs}>Waiting…</Text>
-        ) : transferring || unlocking ? (
+        {message.pending || message.uploading || unlocking ? (
           <View style={{ marginTop: 8 }}>
             <Text style={isMine ? styles.directLabelMine : styles.directLabelTheirs}>
               {verb}
-              {transferring ? ` · ${progressPct(ratio)}%` : ''}
+              {message.pending || message.uploading
+                ? ` · ${progressPct(message.uploadProgress)}%`
+                : ''}
             </Text>
             <ProgressLine
-              ratio={ratio}
+              ratio={message.uploadProgress}
               color={isMine ? '#fff' : colors.primary}
               trackColor={isMine ? 'rgba(255,255,255,0.35)' : colors.primarySoft}
             />
           </View>
-        ) : p2pTransferIdFromUrl(message.mediaUrl) && !message.failed ? (
+        ) : p2pTransferIdFromUrl(message.mediaUrl) ? (
           <Text style={isMine ? styles.directLabelMine : styles.directLabelTheirs}>
             {isMine ? 'Sent directly' : 'Received directly'}
           </Text>
         ) : null}
-        {canCancel && tid ? (
-          <View style={{ marginTop: 8 }}>
-            <P2pCancelButton transferId={tid} light={isMine} />
-          </View>
-        ) : null}
-        {canRetry ? (
-          <Text style={styles.fileRetry}>
-            {failLabel} · Tap to retry
-          </Text>
-        ) : message.failed && tid ? (
-          <Text style={styles.fileRetry}>{failLabel}</Text>
-        ) : null}
+        {canRetry ? <Text style={styles.fileRetry}>Tap to retry</Text> : null}
       </View>
       {!isMine ? <ChipDownloadButton message={message} light={isMine} /> : null}
     </Pressable>
@@ -681,12 +355,10 @@ function FileChip({
 export function ChatScreen({
   conversationId,
   otherUsername,
-  focusMessageId,
   onBack,
 }: {
   conversationId: string;
   otherUsername: string;
-  focusMessageId?: string;
   onBack: () => void;
 }) {
   const { user } = useSession();
@@ -694,9 +366,6 @@ export function ChatScreen({
     conversations,
     messagesFor,
     loadMessages,
-    hydrateConversation,
-    pullMessage,
-    ingestPrefetchedMessages,
     loadOlderMessages,
     send,
     sendLocalMedia,
@@ -710,10 +379,7 @@ export function ChatScreen({
     setActiveConversation,
   } = useChat();
   const otherUserId = conversations.find(c => c.id === conversationId)?.otherUserId;
-  const { online: liveOnline, lastSeenAt: liveLastSeen } = usePeerPresence(otherUserId, otherUsername);
-  const colors = useColors();
-  const { isDark } = useTheme();
-  const styles = useThemedStyles(makeStyles);
+  const { online, lastSeenAt } = usePeerPresence(otherUserId, otherUsername);
   const chatFocused = useIsFocused();
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [draft, setDraft] = useState('');
@@ -722,22 +388,10 @@ export function ChatScreen({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-  const [isBlocked, setIsBlocked] = useState(() => {
-    const cached = getCachedMessaging(otherUsername);
-    return !!(cached && !cached.canMessage && (cached.blockedByMe || cached.blockedByThem));
-  });
-  const [blockedByMe, setBlockedByMe] = useState(
-    () => !!getCachedMessaging(otherUsername)?.blockedByMe
-  );
-  const [canMessage, setCanMessage] = useState<boolean | null>(() => {
-    const cached = getCachedMessaging(otherUsername);
-    if (cached && !cached.canMessage) return false;
-    return null;
-  });
-  const [composerNotice, setComposerNotice] = useState<string | null>(() => {
-    const cached = getCachedMessaging(otherUsername);
-    return cached && !cached.canMessage ? composerNoticeFor(cached) : null;
-  });
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [blockedByMe, setBlockedByMe] = useState(false);
+  const [canMessage, setCanMessage] = useState(true);
+  const [composerNotice, setComposerNotice] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteSheetOpen, setDeleteSheetOpen] = useState(false);
   const [confirmKind, setConfirmKind] = useState<'clear' | 'block' | 'unblock' | null>(null);
@@ -748,26 +402,14 @@ export function ChatScreen({
   const [searching, setSearching] = useState(false);
   const [viewerMessage, setViewerMessage] = useState<LocalMessage | null>(null);
   const [openingFile, setOpeningFile] = useState(false);
-  const [replyingTo, setReplyingTo] = useState<LocalMessage | null>(null);
-  const [highlightId, setHighlightId] = useState<string | null>(null);
   const hasMoreRef = useRef(true);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peerTypingClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTypingRef = useRef(false);
-  const inputRef = useRef<TextInput>(null);
-  const listRef = useRef<FlatList<Row>>(null);
-  const highlightAnim = useRef(new Animated.Value(0)).current;
 
   const messages = messagesFor(conversationId);
   const rows = buildRows(messages, user?.id);
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
   const selectionMode = selectedIds.length > 0;
-  const canSend = canMessage === true;
-  const composerLocked = canMessage === false;
-  const hidePeerPresence = isBlocked;
-  const online = hidePeerPresence ? false : liveOnline;
-  const lastSeenAt = hidePeerPresence ? null : liveLastSeen;
 
   const selectedMessages = useMemo(
     () => messages.filter(m => selectedIds.includes(m.id)),
@@ -782,8 +424,6 @@ export function ChatScreen({
       m =>
         String(m.senderId) === String(user?.id) &&
         !m.deletedAt &&
-        !m.failed &&
-        !p2pTransferIdFromUrl(m.mediaUrl) &&
         Date.now() - new Date(m.createdAt).getTime() <= DELETE_FOR_EVERYONE_WINDOW_MS
     );
   const canEditSingle =
@@ -812,33 +452,12 @@ export function ChatScreen({
   }, [chatOnScreen, conversationId, setActiveConversation]);
 
   useEffect(() => {
-    setPriorityChat(conversationId);
-    let cancelled = false;
-    void (async () => {
-      await hydrateConversation(conversationId);
-      if (cancelled) return;
-      await ingestPrefetchedMessages();
-      if (cancelled) return;
-      if (focusMessageId) void pullMessage(focusMessageId);
-      void loadMessages(conversationId).catch(() => {});
-    })();
-    const unsub = onSocketConnect(() => {
-      if (focusMessageId) void pullMessage(focusMessageId);
+    if (!chatOnScreen) return;
+    loadMessages(conversationId).catch(() => {});
+    return onSocketConnect(() => {
       loadMessages(conversationId).catch(() => {});
     });
-    return () => {
-      cancelled = true;
-      setPriorityChat(null);
-      unsub();
-    };
-  }, [
-    conversationId,
-    focusMessageId,
-    ingestPrefetchedMessages,
-    hydrateConversation,
-    pullMessage,
-    loadMessages,
-  ]);
+  }, [chatOnScreen, conversationId, loadMessages]);
 
   useEffect(() => {
     if (!chatOnScreen) return;
@@ -852,80 +471,31 @@ export function ChatScreen({
     return () => clearTimeout(id);
   }, [sendError]);
 
-  const messagingFromNetworkRef = useRef(false);
-
-  const applyMessagingStatus = useCallback(
-    (status: MessagingStatus) => {
-      setCachedMessaging(otherUsername, status);
-      setCanMessage(status.canMessage);
-      setBlockedByMe(status.blockedByMe);
-      setIsBlocked(status.blockedByMe || status.blockedByThem);
-      setComposerNotice(composerNoticeFor(status));
-    },
-    [otherUsername]
-  );
-
   const refreshMessaging = useCallback(async () => {
     try {
       const status = await api.getMessagingStatus(otherUsername);
-      messagingFromNetworkRef.current = true;
-      applyMessagingStatus(status);
+      setCanMessage(status.canMessage);
+      setBlockedByMe(status.blockedByMe);
+      setIsBlocked(status.blockedByMe || status.blockedByThem);
+      if (status.canMessage) {
+        setComposerNotice(null);
+      } else if (status.blockedByMe) {
+        setComposerNotice('You blocked this person. Messaging is turned off.');
+      } else if (status.blockedByThem) {
+        setComposerNotice("You can't message this person.");
+      } else {
+        setComposerNotice("You're no longer connected, so you can't send messages.");
+      }
     } catch {
       // keep last known state
     }
-  }, [applyMessagingStatus, otherUsername]);
-
-  useEffect(() => {
-    messagingFromNetworkRef.current = false;
   }, [otherUsername]);
-
-  useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-    loadAccountCache(user.id)
-      .then(cached => {
-        if (cancelled || messagingFromNetworkRef.current || !cached) return;
-        const name = otherUsername.toLowerCase();
-        const blocked = (cached.blocks || []).some(
-          b => (b.username || '').toLowerCase() === name
-        );
-        const friend = (cached.friends || []).some(
-          f => (f.username || '').toLowerCase() === name
-        );
-        if (blocked) {
-          applyMessagingStatus({
-            canMessage: false,
-            friends: friend,
-            blockedByMe: true,
-            blockedByThem: false,
-          });
-        } else if (friend) {
-          applyMessagingStatus({
-            canMessage: true,
-            friends: true,
-            blockedByMe: false,
-            blockedByThem: false,
-          });
-        } else if ((cached.friends || []).length > 0) {
-          applyMessagingStatus({
-            canMessage: false,
-            friends: false,
-            blockedByMe: false,
-            blockedByThem: false,
-          });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [applyMessagingStatus, otherUsername, user]);
 
   useEffect(() => {
     void refreshMessaging();
     const id = setInterval(() => {
       void refreshMessaging();
-    }, 30000);
+    }, 8000);
     return () => clearInterval(id);
   }, [refreshMessaging]);
 
@@ -934,7 +504,6 @@ export function ChatScreen({
     return onTyping(
       data => {
         if (data.conversationId !== conversationId) return;
-        if (isBlocked) return;
         setPeerTyping(true);
         if (peerTypingClearRef.current) clearTimeout(peerTypingClearRef.current);
         peerTypingClearRef.current = setTimeout(() => setPeerTyping(false), 4000);
@@ -944,18 +513,10 @@ export function ChatScreen({
         setPeerTyping(false);
       }
     );
-  }, [conversationId, isBlocked]);
+  }, [conversationId]);
 
-  useEffect(() => {
-    if (!isBlocked) return;
-    setPeerTyping(false);
-    if (isTypingRef.current) {
-      isTypingRef.current = false;
-      sendTyping(conversationId, false);
-    }
-  }, [isBlocked, conversationId]);
-
-  // When the realtime socket isn't available, poll for new messages while this chat is open.
+  // When the realtime socket isn't available (serverless backend),
+  // poll for new messages while this chat is open.
   useEffect(() => {
     if (!chatOnScreen) return;
     const interval = setInterval(() => {
@@ -986,82 +547,8 @@ export function ChatScreen({
     }
   }, [conversationId, loadOlderMessages, loadingOlder]);
 
-  const findQuotedIndex = useCallback((messageId: string) => {
-    return rowsRef.current.findIndex(
-      r =>
-        r.type === 'message' &&
-        (r.message.id === messageId || r.message.clientMsgId === messageId)
-    );
-  }, []);
-
-  const flashQuoted = useCallback(
-    (messageId: string) => {
-      setHighlightId(messageId);
-      highlightAnim.stopAnimation();
-      highlightAnim.setValue(0);
-      Animated.sequence([
-        Animated.timing(highlightAnim, {
-          toValue: 1,
-          duration: 180,
-          useNativeDriver: false,
-        }),
-        Animated.delay(1000),
-        Animated.timing(highlightAnim, {
-          toValue: 0,
-          duration: 850,
-          useNativeDriver: false,
-        }),
-      ]).start(({ finished }) => {
-        if (finished) setHighlightId(null);
-      });
-    },
-    [highlightAnim]
-  );
-
-  const jumpToQuoted = useCallback(
-    async (messageId?: string | null) => {
-      if (!messageId || selectedIds.length > 0) return;
-      let index = findQuotedIndex(messageId);
-      let guard = 0;
-      while (index < 0 && hasMoreRef.current && guard < 10) {
-        guard += 1;
-        try {
-          const more = await loadOlderMessages(conversationId);
-          if (!more) hasMoreRef.current = false;
-        } catch {
-          break;
-        }
-        await new Promise(resolve => setTimeout(resolve, 50));
-        index = findQuotedIndex(messageId);
-      }
-      if (index < 0) return;
-      const go = () => {
-        try {
-          listRef.current?.scrollToIndex({
-            index,
-            animated: true,
-            viewPosition: 0.42,
-          });
-        } catch {
-          // onScrollToIndexFailed retries
-        }
-      };
-      requestAnimationFrame(go);
-      setTimeout(go, 80);
-      flashQuoted(messageId);
-    },
-    [conversationId, findQuotedIndex, flashQuoted, loadOlderMessages, selectedIds.length]
-  );
-
   const emitTyping = (text: string) => {
     setDraft(text);
-    if (!canSend) {
-      if (isTypingRef.current) {
-        isTypingRef.current = false;
-        sendTyping(conversationId, false);
-      }
-      return;
-    }
     if (!text.trim()) {
       if (isTypingRef.current) {
         isTypingRef.current = false;
@@ -1085,23 +572,9 @@ export function ChatScreen({
     setDraft('');
   };
 
-  const startReply = (message: LocalMessage) => {
-    if (message.deletedAt || selectionMode) return;
-    setEditingMessageId(null);
-    setReplyingTo(message);
-    setTimeout(() => inputRef.current?.focus(), 40);
-  };
-
-  const consumeReply = (): ReplyTo | null => {
-    const target = replyingTo;
-    setReplyingTo(null);
-    if (!target || !user) return null;
-    return asReplyTo(target, user.username, otherUsername, user.id);
-  };
-
   const submit = async () => {
     const content = draft.trim();
-    if (!content || canMessage !== true) return;
+    if (!content) return;
     setDraft('');
     if (isTypingRef.current) {
       isTypingRef.current = false;
@@ -1111,7 +584,6 @@ export function ChatScreen({
     if (editingMessageId) {
       const id = editingMessageId;
       setEditingMessageId(null);
-      setReplyingTo(null);
       try {
         await editMessage(conversationId, id, content);
       } catch {
@@ -1119,9 +591,8 @@ export function ChatScreen({
       }
       return;
     }
-    const replyTo = consumeReply();
     try {
-      await send(conversationId, content, replyTo ? { replyTo } : undefined);
+      await send(conversationId, content);
     } catch {
       setSendError('Message failed to send');
     }
@@ -1152,16 +623,12 @@ export function ChatScreen({
     const isVideo = mediaType === 'video';
     const ext = isVideo ? 'mp4' : 'jpg';
     try {
-      await sendLocalMedia(
-        conversationId,
-        {
-          type: isVideo ? 'video' : 'image',
-          localUri: asset.uri,
-          mediaName: asset.fileName || `${isVideo ? 'video' : 'photo'}_${Date.now()}.${ext}`,
-          mediaMimeType: asset.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
-        },
-        { replyTo: consumeReply() }
-      );
+      await sendLocalMedia(conversationId, {
+        type: isVideo ? 'video' : 'image',
+        localUri: asset.uri,
+        mediaName: asset.fileName || `${isVideo ? 'video' : 'photo'}_${Date.now()}.${ext}`,
+        mediaMimeType: asset.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+      });
     } catch {
       setSendError('Upload failed');
     }
@@ -1181,16 +648,12 @@ export function ChatScreen({
         local && local.status === 'success' ? local.localUri : doc.uri;
       if (!uri) return;
       const mime = guessMime(doc.name, doc.type);
-      await sendLocalMedia(
-        conversationId,
-        {
-          type: mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file',
-          localUri: uri,
-          mediaName: doc.name || `file_${Date.now()}`,
-          mediaMimeType: mime,
-        },
-        { replyTo: consumeReply() }
-      );
+      await sendLocalMedia(conversationId, {
+        type: mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file',
+        localUri: uri,
+        mediaName: doc.name || `file_${Date.now()}`,
+        mediaMimeType: mime,
+      });
     } catch (err) {
       if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) return;
       setSendError('File pick failed');
@@ -1224,17 +687,13 @@ export function ChatScreen({
         throw new Error('Could not copy that file. Try another one.');
       }
       const mime = guessMime(doc.name, doc.type);
-      await sendDirectMedia(
-        conversationId,
-        {
-          type: mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file',
-          localUri: local.localUri,
-          mediaName: doc.name || `file_${Date.now()}`,
-          mediaMimeType: mime,
-          size: typeof doc.size === 'number' ? doc.size : 0,
-        },
-        { replyTo: consumeReply() }
-      );
+      await sendDirectMedia(conversationId, {
+        type: mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file',
+        localUri: local.localUri,
+        mediaName: doc.name || `file_${Date.now()}`,
+        mediaMimeType: mime,
+        size: typeof doc.size === 'number' ? doc.size : 0,
+      });
     } catch (err) {
       if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) return;
       if (err instanceof Error && err.message === 'Cancelled') return;
@@ -1255,16 +714,12 @@ export function ChatScreen({
     const asset = result.assets[0];
     if (!asset.uri) return;
     try {
-      await sendLocalMedia(
-        conversationId,
-        {
-          type: 'image',
-          localUri: asset.uri,
-          mediaName: asset.fileName || `photo_${Date.now()}.jpg`,
-          mediaMimeType: asset.type || 'image/jpeg',
-        },
-        { replyTo: consumeReply() }
-      );
+      await sendLocalMedia(conversationId, {
+        type: 'image',
+        localUri: asset.uri,
+        mediaName: asset.fileName || `photo_${Date.now()}.jpg`,
+        mediaMimeType: asset.type || 'image/jpeg',
+      });
     } catch {
       setSendError('Upload failed');
     }
@@ -1280,7 +735,7 @@ export function ChatScreen({
 
   const onMessagePress = (message: LocalMessage) => {
     if (selectionMode) {
-      if (message.pending && !message.failed) return;
+      if (message.pending || message.failed) return;
       toggleSelect(message.id);
       return;
     }
@@ -1293,7 +748,7 @@ export function ChatScreen({
   };
 
   const onMessageLongPress = (message: LocalMessage) => {
-    if ((message.pending && !message.failed) || message.deletedAt) return;
+    if (message.pending || message.failed || message.deletedAt) return;
     if (selectionMode) {
       toggleSelect(message.id);
       return;
@@ -1321,7 +776,6 @@ export function ChatScreen({
     const msg = selectedMessages[0];
     if (!msg) return;
     setEditingMessageId(msg.id);
-    setReplyingTo(null);
     setDraft(msg.content || '');
     clearSelection();
   };
@@ -1364,22 +818,10 @@ export function ChatScreen({
       if (kind === 'clear') await clearConversation(conversationId);
       if (kind === 'block') {
         await api.blockUser(otherUsername);
-        applyMessagingStatus({
-          canMessage: false,
-          friends: true,
-          blockedByMe: true,
-          blockedByThem: false,
-        });
         await refreshMessaging();
       }
       if (kind === 'unblock') {
         await api.unblockUser(otherUsername);
-        applyMessagingStatus({
-          canMessage: true,
-          friends: true,
-          blockedByMe: false,
-          blockedByThem: false,
-        });
         await refreshMessaging();
       }
     } catch {
@@ -1418,18 +860,13 @@ export function ChatScreen({
     }
   };
 
-  const presenceLabel = hidePeerPresence
-    ? ''
-    : peerTyping
+  const presenceLabel = peerTyping
     ? `${otherUsername} is typing…`
     : online
     ? 'Online'
-    : lastSeenAt
-    ? formatLastSeen(lastSeenAt)
-    : '';
+    : formatLastSeen(lastSeenAt);
 
   return (
-    <ChatStylesContext.Provider value={styles}>
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {selectionMode ? (
         <View style={[styles.header, styles.headerSelecting]}>
@@ -1463,11 +900,9 @@ export function ChatScreen({
               </Text>
               <LockIcon color={colors.textMuted} size={12} />
             </View>
-            {presenceLabel ? (
-              <Text style={[styles.headerPresence, peerTyping && { color: colors.primary }]}>
-                {presenceLabel}
-              </Text>
-            ) : null}
+            <Text style={[styles.headerPresence, peerTyping && { color: colors.primary }]}>
+              {presenceLabel}
+            </Text>
           </View>
           <Pressable onPress={() => setHeaderMenuOpen(true)} hitSlop={12} style={styles.backButton}>
             <MoreIcon color={colors.textPrimary} size={20} />
@@ -1480,26 +915,13 @@ export function ChatScreen({
         behavior="padding"
         keyboardVerticalOffset={0}>
         <FlatList
-          ref={listRef}
           style={styles.messages}
           data={rows}
           inverted
-          extraData={`${peerTyping}-${replyingTo?.id || ''}-${highlightId || ''}`}
           keyExtractor={row => (row.type === 'day' ? row.key : row.message.id)}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.4}
-          keyboardShouldPersistTaps="handled"
-          onScrollToIndexFailed={info => {
-            setTimeout(() => {
-              listRef.current?.scrollToIndex({
-                index: info.index,
-                animated: true,
-                viewPosition: 0.42,
-              });
-            }, 250);
-          }}
           contentContainerStyle={{ paddingVertical: spacing.md }}
-          ListHeaderComponent={peerTyping ? <TypingDots /> : null}
           ListFooterComponent={
             <View style={styles.e2eChip}>
               <LockIcon color={colors.e2eChipText} size={13} />
@@ -1527,49 +949,17 @@ export function ChatScreen({
                 (message.mediaMimeType || '').startsWith('image/') ||
                 (message.mediaMimeType || '').startsWith('video/'));
             const isFile = !isDeleted && message.type === 'file' && !isMediaVisual;
-            const timeLabel = message.failed
-              ? 'Failed'
-              : message.pending || message.uploading
-              ? `${transferVerb(message, isMine)}…`
-              : formatClock(message.createdAt);
-            const stamp = (
-              <BubbleStamp
-                isMine={isMine}
-                timeLabel={timeLabel}
-                edited={!isDeleted && !!message.editedAt}
-                showTicks={showTicks}
-                status={message.status}
-                pending={message.pending}
-                failed={message.failed}
-              />
-            );
-            const highlighted =
-              highlightId === message.id || highlightId === message.clientMsgId;
-            const rowHighlight = highlighted
-              ? {
-                  backgroundColor: highlightAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: ['rgba(88,86,214,0)', 'rgba(88,86,214,0.28)'],
-                  }),
-                }
-              : null;
 
             return (
-              <SwipeToReply
-                enabled={!selectionMode && !isDeleted && !message.failed && !message.pending}
-                onReply={() => startReply(message)}>
-              <Animated.View
-                style={[
-                  styles.bubbleRow,
-                  isFirstOfGroup && { marginTop: spacing.md },
-                  isSelected && styles.bubbleRowSelected,
-                  rowHighlight,
-                ]}>
               <Pressable
                 onPress={() => onMessagePress(message)}
                 onLongPress={() => onMessageLongPress(message)}
                 delayLongPress={350}
-                style={styles.bubblePress}>
+                style={[
+                  styles.bubbleRow,
+                  isFirstOfGroup && { marginTop: spacing.md },
+                  isSelected && styles.bubbleRowSelected,
+                ]}>
                 {selectionMode ? (
                   <View style={styles.selectCheck}>
                     <CheckCircle checked={isSelected} size={22} />
@@ -1584,14 +974,6 @@ export function ChatScreen({
                     message.pending && !isMediaVisual && { opacity: 0.6 },
                     message.failed && !isMediaVisual && styles.bubbleFailed,
                   ]}>
-                  {!isDeleted && message.replyTo ? (
-                    <QuoteBlock
-                      replyTo={message.replyTo}
-                      isMine={isMine}
-                      myUsername={user?.username}
-                      onPress={() => jumpToQuoted(message.replyTo?.messageId)}
-                    />
-                  ) : null}
                   {isDeleted ? (
                     <Text
                       style={[
@@ -1606,20 +988,16 @@ export function ChatScreen({
                       message={message}
                       isMine={isMine}
                       canRetry={isMine}
-                      selectionMode={selectionMode}
-                      onSelect={() => toggleSelect(message.id)}
                       onRetry={() => retryMessage(message.clientMsgId)}
-                      onOpen={() => openMediaUrl(message)}
+                      onOpen={() => (selectionMode ? toggleSelect(message.id) : openMediaUrl(message))}
                     />
                   ) : null}
                   {!isDeleted && isFile ? (
                     <FileChip
                       message={message}
                       isMine={isMine}
-                      selectionMode={selectionMode}
-                      onSelect={() => toggleSelect(message.id)}
                       onRetry={() => retryMessage(message.clientMsgId)}
-                      onOpen={() => openMediaUrl(message)}
+                      onOpen={() => (selectionMode ? toggleSelect(message.id) : openMediaUrl(message))}
                     />
                   ) : null}
                   {!isDeleted && message.content && message.type === 'text' ? (
@@ -1636,12 +1014,29 @@ export function ChatScreen({
                       {message.content}
                     </Text>
                   ) : null}
-                  <View style={styles.stampRow}>{stamp}</View>
                 </View>
+                <View style={[styles.metaRow, isMine ? styles.metaRowMine : styles.metaRowTheirs]}>
+                    {!isDeleted && message.editedAt ? (
+                      <Text style={styles.editedLabel}>edited</Text>
+                    ) : null}
+                    <Text style={styles.bubbleMeta}>
+                      {message.failed
+                        ? 'Failed'
+                        : message.pending || message.uploading
+                        ? `${transferVerb(message, isMine)}…`
+                        : formatClock(message.createdAt)}
+                    </Text>
+                    {showTicks ? (
+                      <ReceiptTicks
+                        status={message.status}
+                        pending={message.pending}
+                        failed={message.failed}
+                        size={16}
+                      />
+                    ) : null}
+                  </View>
                 </View>
               </Pressable>
-              </Animated.View>
-              </SwipeToReply>
             );
           }}
         />
@@ -1661,71 +1056,47 @@ export function ChatScreen({
           </View>
         ) : null}
 
-        {replyingTo && !editingMessageId && canSend ? (
-          <View style={styles.replyBar}>
-            <View style={styles.replyBarAccent} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.replyBarName} numberOfLines={1}>
-                {String(replyingTo.senderId) === String(user?.id) ? 'You' : otherUsername}
-              </Text>
-              <Text style={styles.replyBarPreview} numberOfLines={1}>
-                {messageReplyPreview(replyingTo)}
-              </Text>
-            </View>
-            <Pressable onPress={() => setReplyingTo(null)} hitSlop={10} style={styles.replyBarClose}>
-              <CloseIcon color={colors.textMuted} size={16} />
-            </Pressable>
+        {!canMessage ? (
+          <View style={styles.blockedBar}>
+            <Text style={styles.blockedBarText}>
+              {composerNotice || "You can't message this person."}
+            </Text>
+            {blockedByMe ? (
+              <Pressable onPress={onUnblockUser} hitSlop={8}>
+                <Text style={styles.blockedBarAction}>Unblock</Text>
+              </Pressable>
+            ) : null}
           </View>
-        ) : null}
-
-        <View style={styles.composer}>
-          <Pressable
-            onPress={() => {
-              if (!canSend) return;
-              setAttachMenuOpen(true);
-            }}
-            style={({ pressed }) => [
-              styles.attachButton,
-              !canSend && { opacity: 0.35 },
-              pressed && canSend && { backgroundColor: colors.primarySoft },
-            ]}>
-            <PlusIcon color={colors.primary} size={22} />
-          </Pressable>
-          {composerLocked ? (
-            <View style={[styles.composerInput, styles.composerLockedField]}>
-              <Text style={styles.composerLockedText} numberOfLines={2}>
-                {composerNotice || "You can't message this person."}
-              </Text>
-              {blockedByMe ? (
-                <Pressable onPress={onUnblockUser} hitSlop={8}>
-                  <Text style={styles.blockedBarAction}>Unblock</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ) : (
+        ) : (
+          <View style={styles.composer}>
+            <Pressable
+              onPress={() => setAttachMenuOpen(true)}
+              style={({ pressed }) => [
+                styles.attachButton,
+                pressed && { backgroundColor: colors.primarySoft },
+              ]}>
+              <PlusIcon color={colors.primary} size={22} />
+            </Pressable>
             <TextInput
-              ref={inputRef}
               style={styles.composerInput}
               value={draft}
               onChangeText={emitTyping}
               placeholder="Message..."
               placeholderTextColor={colors.textMuted}
-              keyboardAppearance={isDark ? 'dark' : 'default'}
-              editable={!composerLocked}
               multiline
             />
-          )}
-          <Pressable
-            onPress={submit}
-            disabled={!canSend || !draft.trim()}
-            style={({ pressed }) => [
-              styles.sendButton,
-              (!canSend || !draft.trim()) && { opacity: 0.4 },
-              pressed && canSend && { backgroundColor: colors.primaryPressed },
-            ]}>
-            <SendIcon color="#fff" size={20} />
-          </Pressable>
-        </View>
+            <Pressable
+              onPress={submit}
+              disabled={!draft.trim()}
+              style={({ pressed }) => [
+                styles.sendButton,
+                !draft.trim() && { opacity: 0.4 },
+                pressed && { backgroundColor: colors.primaryPressed },
+              ]}>
+              <SendIcon color="#fff" size={20} />
+            </Pressable>
+          </View>
+        )}
       </KeyboardAvoidingView>
 
       <Modal
@@ -1862,7 +1233,7 @@ export function ChatScreen({
       <ConfirmDialog
         visible={confirmKind === 'block'}
         title={`Block ${otherUsername}?`}
-        body="They won't be able to message you. You'll stay friends, so unblocking lets you chat again."
+        body="They will be removed as a friend and cannot message you."
         onClose={() => setConfirmKind(null)}
         layout="stack"
         icon="block"
@@ -1871,7 +1242,7 @@ export function ChatScreen({
       <ConfirmDialog
         visible={confirmKind === 'unblock'}
         title={`Unblock ${otherUsername}?`}
-        body="If you're still friends, you can message each other again."
+        body="You can message each other again."
         onClose={() => setConfirmKind(null)}
         confirm={{ label: 'Unblock', onPress: () => void runConfirmKind() }}
       />
@@ -1928,15 +1299,13 @@ export function ChatScreen({
       <MediaViewer message={viewerMessage} onClose={() => setViewerMessage(null)} />
       <OpeningOverlay visible={openingFile} />
     </SafeAreaView>
-    </ChatStylesContext.Provider>
   );
 }
 
-function makeStyles(c: ColorTokens) {
-  return StyleSheet.create({
+const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: c.chatWash,
+    backgroundColor: colors.chatWash,
   },
   header: {
     flexDirection: 'row',
@@ -1944,14 +1313,14 @@ function makeStyles(c: ColorTokens) {
     minHeight: 52,
     paddingHorizontal: 20,
     paddingVertical: spacing.sm,
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: c.border,
+    borderBottomColor: colors.border,
     gap: spacing.sm,
   },
   headerSelecting: {
-    backgroundColor: c.primarySoft,
-    borderBottomColor: c.primarySoftBorder,
+    backgroundColor: colors.primarySoft,
+    borderBottomColor: colors.primarySoftBorder,
   },
   selectCheck: {
     marginRight: 8,
@@ -1965,17 +1334,17 @@ function makeStyles(c: ColorTokens) {
   },
   selectionCancel: {
     fontSize: 20,
-    color: c.textPrimary,
+    color: colors.textPrimary,
   },
   selectionCount: {
     fontSize: 16,
     fontWeight: '700',
-    color: c.textPrimary,
+    color: colors.textPrimary,
   },
   selectionActionText: {
     fontSize: 14,
     fontWeight: '700',
-    color: c.primary,
+    color: colors.primary,
   },
   avatarWrap: {
     position: 'relative',
@@ -1987,9 +1356,9 @@ function makeStyles(c: ColorTokens) {
     width: 11,
     height: 11,
     borderRadius: 6,
-    backgroundColor: c.success,
+    backgroundColor: colors.success,
     borderWidth: 2,
-    borderColor: c.surface,
+    borderColor: colors.surface,
   },
   headerNameRow: {
     flexDirection: 'row',
@@ -1999,19 +1368,19 @@ function makeStyles(c: ColorTokens) {
   headerName: {
     fontSize: 17,
     fontWeight: '700',
-    color: c.textPrimary,
+    color: colors.textPrimary,
     letterSpacing: -0.3,
     maxWidth: '86%',
   },
   headerPresence: {
     fontSize: 12,
-    color: c.textMuted,
+    color: colors.textMuted,
     marginTop: 1,
   },
   messages: {
     flex: 1,
     paddingHorizontal: spacing.md,
-    backgroundColor: c.chatWash,
+    backgroundColor: colors.chatWash,
   },
   e2eChip: {
     alignSelf: 'center',
@@ -2019,7 +1388,7 @@ function makeStyles(c: ColorTokens) {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    backgroundColor: c.e2eChip,
+    backgroundColor: colors.e2eChip,
     borderRadius: radius.full,
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -2029,12 +1398,12 @@ function makeStyles(c: ColorTokens) {
     flex: 1,
     fontSize: 12.5,
     lineHeight: 17,
-    color: c.e2eChipText,
+    color: colors.e2eChipText,
     fontWeight: '500',
   },
   dayWrap: {
     alignSelf: 'center',
-    backgroundColor: c.dayChip,
+    backgroundColor: 'rgba(255,255,255,0.72)',
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 4,
@@ -2043,7 +1412,7 @@ function makeStyles(c: ColorTokens) {
   dayText: {
     fontSize: 12,
     fontWeight: '600',
-    color: c.textSecondary,
+    color: colors.textSecondary,
   },
   bubbleRow: {
     marginTop: 3,
@@ -2053,11 +1422,6 @@ function makeStyles(c: ColorTokens) {
     marginHorizontal: -spacing.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 2,
-  },
-  bubblePress: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
   },
   bubbleSlot: {
     flex: 1,
@@ -2071,116 +1435,11 @@ function makeStyles(c: ColorTokens) {
   bubbleRowSelected: {
     backgroundColor: 'rgba(88,86,214,0.14)',
   },
-  swipeReplyIcon: {
-    position: 'absolute',
-    left: 10,
-    top: 0,
-    bottom: 0,
-    justifyContent: 'center',
-    zIndex: 0,
-  },
-  quoteBox: {
-    flexDirection: 'row',
-    borderRadius: 10,
-    paddingVertical: 6,
-    paddingRight: 8,
-    paddingLeft: 0,
-    marginBottom: 8,
-    overflow: 'hidden',
-    minWidth: 140,
-  },
-  quoteMine: {
-    backgroundColor: 'rgba(0,0,0,0.18)',
-  },
-  quoteTheirs: {
-    backgroundColor: c.surfaceLow,
-  },
-  quoteBar: {
-    width: 3,
-    borderRadius: 2,
-    marginRight: 8,
-    marginLeft: 6,
-  },
-  quoteName: {
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  quotePreview: {
-    fontSize: 12.5,
-    marginTop: 1,
-    lineHeight: 16,
-  },
-  quotePreviewMine: {
-    color: 'rgba(255,255,255,0.85)',
-  },
-  quotePreviewTheirs: {
-    color: c.textSecondary,
-  },
-  typingRow: {
-    alignItems: 'flex-start',
-    paddingHorizontal: spacing.md,
-    paddingTop: 6,
-    paddingBottom: 2,
-  },
-  typingBubble: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: c.bubbleReceived,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
-    borderRadius: 18,
-    borderBottomLeftRadius: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    minWidth: 58,
-  },
-  typingDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: c.textMuted,
-  },
-  replyBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: c.surface,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: c.border,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    gap: 10,
-  },
-  replyBarAccent: {
-    width: 3,
-    alignSelf: 'stretch',
-    borderRadius: 2,
-    backgroundColor: c.primary,
-  },
-  replyBarName: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: c.primary,
-  },
-  replyBarPreview: {
-    fontSize: 12.5,
-    color: c.textSecondary,
-    marginTop: 1,
-  },
-  replyBarClose: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   bubble: {
     maxWidth: '80%',
-    minWidth: 72,
     borderRadius: 18,
-    paddingHorizontal: 10,
-    paddingTop: 6,
-    paddingBottom: 5,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     position: 'relative',
   },
   bubbleMedia: {
@@ -2189,19 +1448,19 @@ function makeStyles(c: ColorTokens) {
     overflow: 'hidden',
   },
   bubbleMine: {
-    backgroundColor: c.bubbleSent,
+    backgroundColor: colors.bubbleSent,
     borderBottomRightRadius: 4,
   },
   bubbleTheirs: {
-    backgroundColor: c.bubbleReceived,
+    backgroundColor: colors.bubbleReceived,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
+    borderColor: colors.border,
     borderBottomLeftRadius: 4,
   },
   bubbleFailed: {
-    backgroundColor: c.dangerSoft,
+    backgroundColor: colors.dangerSoft,
     borderWidth: 1,
-    borderColor: c.danger,
+    borderColor: colors.danger,
   },
   bubbleTextMine: {
     color: '#fff',
@@ -2209,7 +1468,7 @@ function makeStyles(c: ColorTokens) {
     lineHeight: 21,
   },
   bubbleTextTheirs: {
-    color: c.textPrimary,
+    color: colors.textPrimary,
     fontSize: 15,
     lineHeight: 21,
   },
@@ -2220,7 +1479,7 @@ function makeStyles(c: ColorTokens) {
     borderRadius: radius.md,
     overflow: 'hidden',
     marginBottom: 4,
-    backgroundColor: c.border,
+    backgroundColor: colors.border,
   },
   mediaImage: {
     width: '100%',
@@ -2239,29 +1498,6 @@ function makeStyles(c: ColorTokens) {
     fontSize: 18,
     fontWeight: '800',
     marginBottom: 4,
-  },
-  p2pCancelHit: {
-    alignSelf: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-  },
-  p2pCancelHitPlain: {
-    alignSelf: 'flex-start',
-    backgroundColor: 'transparent',
-    paddingHorizontal: 0,
-    paddingVertical: 4,
-  },
-  p2pCancelLight: {
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  p2pCancelDark: {
-    color: c.danger,
-    fontSize: 13,
-    fontWeight: '700',
   },
   progressTrack: {
     height: 4,
@@ -2302,7 +1538,7 @@ function makeStyles(c: ColorTokens) {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: c.primarySoft,
+    backgroundColor: colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2310,7 +1546,7 @@ function makeStyles(c: ColorTokens) {
     backgroundColor: 'rgba(0,0,0,0.45)',
   },
   chipDownloadGlyph: {
-    color: c.primary,
+    color: colors.primary,
     fontSize: 18,
     fontWeight: '800',
     marginTop: -1,
@@ -2333,13 +1569,13 @@ function makeStyles(c: ColorTokens) {
     backgroundColor: 'rgba(255,255,255,0.12)',
   },
   fileChipTheirs: {
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   fileIconWrap: {
     width: 36,
     height: 36,
     borderRadius: radius.sm,
-    backgroundColor: c.primarySoft,
+    backgroundColor: colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2350,7 +1586,7 @@ function makeStyles(c: ColorTokens) {
     fontSize: 18,
   },
   fileRetry: {
-    color: c.danger,
+    color: colors.danger,
     fontSize: 12,
     fontWeight: '600',
     marginTop: 4,
@@ -2363,7 +1599,7 @@ function makeStyles(c: ColorTokens) {
   directLabelTheirs: {
     marginTop: 4,
     fontSize: 11,
-    color: c.textMuted,
+    color: colors.textMuted,
   },
   metaRow: {
     flexDirection: 'row',
@@ -2380,34 +1616,16 @@ function makeStyles(c: ColorTokens) {
     justifyContent: 'flex-start',
     alignSelf: 'flex-start',
   },
-  bubbleStamp: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  stampRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    marginTop: 2,
-    marginLeft: 8,
-  },
   bubbleMeta: {
     fontSize: 11,
-    color: c.textMuted,
+    color: colors.textMuted,
     fontWeight: '500',
   },
-  bubbleMetaMine: {
-    color: 'rgba(255,255,255,0.72)',
-  },
-  bubbleMetaTheirs: {
-    color: c.textMuted,
-  },
   metaMine: {
-    color: c.textMuted,
+    color: colors.textMuted,
   },
   metaTheirs: {
-    color: c.textMuted,
+    color: colors.textMuted,
   },
   deletedText: {
     fontStyle: 'italic',
@@ -2416,10 +1634,7 @@ function makeStyles(c: ColorTokens) {
   editedLabel: {
     fontSize: 11,
     fontStyle: 'italic',
-    color: c.textMuted,
-  },
-  editedLabelMine: {
-    color: 'rgba(255,255,255,0.72)',
+    color: colors.textMuted,
   },
   ticks: {
     fontSize: 11,
@@ -2427,12 +1642,12 @@ function makeStyles(c: ColorTokens) {
     letterSpacing: -1,
   },
   errorBanner: {
-    backgroundColor: c.dangerSoft,
+    backgroundColor: colors.dangerSoft,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
   errorText: {
-    color: c.danger,
+    color: colors.danger,
     fontSize: 12.5,
     fontWeight: '500',
   },
@@ -2440,46 +1655,49 @@ function makeStyles(c: ColorTokens) {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: c.primarySoft,
+    backgroundColor: colors.primarySoft,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
   editingBannerText: {
-    color: c.primary,
+    color: colors.primary,
     fontSize: 12.5,
     fontWeight: '600',
   },
   editingBannerCancel: {
-    color: c.primary,
+    color: colors.primary,
     fontSize: 12.5,
     fontWeight: '700',
   },
-  blockedBarAction: {
-    color: c.primary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  composerLockedField: {
+  blockedBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.background,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
   },
-  composerLockedText: {
-    flex: 1,
-    color: c.textSecondary,
+  blockedBarText: {
+    color: colors.textSecondary,
     fontSize: 13,
     fontWeight: '500',
-    lineHeight: 18,
+  },
+  blockedBarAction: {
+    color: colors.primary,
+    fontSize: 13,
+    fontWeight: '700',
   },
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     paddingHorizontal: 20,
     paddingVertical: 12,
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: c.border,
+    borderTopColor: colors.border,
     gap: spacing.sm,
   },
   attachButton: {
@@ -2488,27 +1706,27 @@ function makeStyles(c: ColorTokens) {
     borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: c.surfaceLow,
+    backgroundColor: colors.surfaceLow,
   },
   composerInput: {
     flex: 1,
     minHeight: 52,
     maxHeight: 120,
-    backgroundColor: c.composer,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: c.border,
+    borderColor: colors.border,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.lg,
     paddingTop: 14,
     paddingBottom: 14,
     fontSize: 15,
-    color: c.textPrimary,
+    color: colors.textPrimary,
   },
   sendButton: {
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: c.primary,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2518,7 +1736,7 @@ function makeStyles(c: ColorTokens) {
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     paddingHorizontal: spacing.lg,
@@ -2530,13 +1748,13 @@ function makeStyles(c: ColorTokens) {
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: c.borderStrong,
+    backgroundColor: colors.borderStrong,
     marginBottom: spacing.md,
   },
   sheetTitle: {
     fontSize: 13,
     fontWeight: '600',
-    color: c.textMuted,
+    color: colors.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.6,
     marginBottom: spacing.sm,
@@ -2551,32 +1769,32 @@ function makeStyles(c: ColorTokens) {
     borderRadius: radius.md,
   },
   sheetItemPressed: {
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   sheetItemText: {
     fontSize: 17,
     fontWeight: '600',
-    color: c.textPrimary,
+    color: colors.textPrimary,
   },
   sheetItemHint: {
     marginTop: 4,
     fontSize: 12,
-    color: c.textMuted,
+    color: colors.textMuted,
   },
   sheetCancel: {
     marginTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: c.border,
+    borderTopColor: colors.border,
   },
   sheetCancelText: {
     fontSize: 17,
     fontWeight: '600',
-    color: c.textSecondary,
+    color: colors.textSecondary,
     textAlign: 'center',
   },
   searchBackdrop: {
     flex: 1,
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   searchPanel: {
     flex: 1,
@@ -2587,49 +1805,48 @@ function makeStyles(c: ColorTokens) {
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: c.border,
+    borderBottomColor: colors.border,
   },
   searchInput: {
     flex: 1,
     height: 52,
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: c.border,
+    borderColor: colors.border,
     paddingHorizontal: spacing.lg,
     fontSize: 15,
-    color: c.textPrimary,
+    color: colors.textPrimary,
   },
   searchCancel: {
-    color: c.primary,
+    color: colors.primary,
     fontSize: 15,
     fontWeight: '600',
   },
   searchEmpty: {
     textAlign: 'center',
-    color: c.textMuted,
+    color: colors.textMuted,
     marginTop: spacing.xl,
     fontSize: 14,
   },
   searchResultRow: {
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
+    borderColor: colors.border,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
   searchResultMeta: {
     fontSize: 11.5,
-    color: c.textMuted,
+    color: colors.textMuted,
     fontWeight: '600',
     marginBottom: 4,
   },
   searchResultText: {
     fontSize: 14,
-    color: c.textPrimary,
+    color: colors.textPrimary,
   },
-  });
-}
+});

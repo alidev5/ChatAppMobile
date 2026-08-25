@@ -11,7 +11,6 @@ import { useIsFocused } from '@react-navigation/native';
 import { api, BlockedUser } from '../../core/api/endpoints';
 import { useSession } from '../../core/state/SessionContext';
 import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
-import { setCachedMessaging } from '../../core/messaging';
 import { setForegroundSurface } from '../../core/push/fcm';
 import { Avatar, Button, EmptyState } from '../../components/ui';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -90,12 +89,6 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
     setError(null);
     try {
       await api.unblockUser(username);
-      setCachedMessaging(username, {
-        canMessage: true,
-        friends: true,
-        blockedByMe: false,
-        blockedByThem: false,
-      });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not unblock user');
@@ -150,7 +143,7 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
       <ConfirmDialog
         visible={!!pendingUnblock}
         title={`Unblock ${pendingUnblock}?`}
-        body="If you're still friends, you can message each other again."
+        body="You can message each other again."
         onClose={() => setPendingUnblock(null)}
         confirm={{
           label: 'Unblock',

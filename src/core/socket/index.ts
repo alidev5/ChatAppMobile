@@ -7,7 +7,7 @@ import {
   triggerForceLogout,
   setTokensRefreshedHandler,
 } from '../api/client';
-import type { ChatMessage, MessageStatus, PrivacySettings, SendMessagePayload } from '../api/endpoints';
+import type { ChatMessage, MessageStatus, SendMessagePayload } from '../api/endpoints';
 
 type MessageListener = (message: ChatMessage) => void;
 type StatusListener = (data: {
@@ -17,24 +17,12 @@ type StatusListener = (data: {
 }) => void;
 type TypingListener = (data: { conversationId: string; userId: string }) => void;
 type PresenceListener = (data: { userId: string; lastSeenAt?: string | null }) => void;
-type PrivacyListener = (data: Partial<PrivacySettings>) => void;
 type P2pSignalListener = (data: {
   conversationId: string;
   transferId: string;
   type: string;
   payload?: unknown;
   fromUserId?: string;
-}) => void;
-type FriendRequestListener = (data: {
-  id: string;
-  fromUsername?: string | null;
-  createdAt?: string;
-}) => void;
-type FriendRequestGoneListener = (data: { id: string }) => void;
-type FriendAcceptedListener = (data: {
-  requestId?: string;
-  username?: string | null;
-  conversationId?: string;
 }) => void;
 
 let socket: Socket | null = null;
@@ -46,11 +34,7 @@ const typingStopListeners = new Set<TypingListener>();
 const onlineListeners = new Set<PresenceListener>();
 const offlineListeners = new Set<PresenceListener>();
 const p2pListeners = new Set<P2pSignalListener>();
-const privacyListeners = new Set<PrivacyListener>();
 const connectListeners = new Set<() => void>();
-const friendRequestListeners = new Set<FriendRequestListener>();
-const friendRequestGoneListeners = new Set<FriendRequestGoneListener>();
-const friendAcceptedListeners = new Set<FriendAcceptedListener>();
 
 /** Connect with the current accessToken; on auth failure refresh once and reconnect. */
 export function connectSocket(): void {
@@ -106,39 +90,12 @@ export function connectSocket(): void {
     offlineListeners.forEach(fn => fn(data));
   });
 
-  socket.on('privacy:updated', (data: Partial<PrivacySettings>) => {
-    const patch: Partial<PrivacySettings> = {};
-    if (typeof data?.hideLastSeen === 'boolean') patch.hideLastSeen = data.hideLastSeen;
-    if (typeof data?.hideOnline === 'boolean') patch.hideOnline = data.hideOnline;
-    if (typeof data?.hideReadReceipts === 'boolean') patch.hideReadReceipts = data.hideReadReceipts;
-    if (
-      typeof data?.hidePresence === 'boolean' &&
-      typeof data?.hideLastSeen !== 'boolean' &&
-      typeof data?.hideOnline !== 'boolean'
-    ) {
-      patch.hideLastSeen = data.hidePresence;
-      patch.hideOnline = data.hidePresence;
-    }
-    if (Object.keys(patch).length === 0) return;
-    privacyListeners.forEach(fn => fn(patch));
-  });
-
   socket.on('session:kicked', (data: { reason?: string }) => {
     void triggerForceLogout(data?.reason || 'Session revoked');
   });
 
   socket.on('p2p:signal', (data: Parameters<P2pSignalListener>[0]) => {
     p2pListeners.forEach(fn => fn(data));
-  });
-
-  socket.on('friend:request', (data: Parameters<FriendRequestListener>[0]) => {
-    friendRequestListeners.forEach(fn => fn(data));
-  });
-  socket.on('friend:request-gone', (data: Parameters<FriendRequestGoneListener>[0]) => {
-    friendRequestGoneListeners.forEach(fn => fn(data));
-  });
-  socket.on('friend:accepted', (data: Parameters<FriendAcceptedListener>[0]) => {
-    friendAcceptedListeners.forEach(fn => fn(data));
   });
 
   socket.on('connect', () => {
@@ -267,38 +224,10 @@ export function onPresence(
   };
 }
 
-export function onPrivacyUpdated(fn: PrivacyListener): () => void {
-  privacyListeners.add(fn);
-  return () => {
-    privacyListeners.delete(fn);
-  };
-}
-
 export function onP2pSignal(fn: P2pSignalListener): () => void {
   p2pListeners.add(fn);
   return () => {
     p2pListeners.delete(fn);
-  };
-}
-
-export function onFriendRequest(fn: FriendRequestListener): () => void {
-  friendRequestListeners.add(fn);
-  return () => {
-    friendRequestListeners.delete(fn);
-  };
-}
-
-export function onFriendRequestGone(fn: FriendRequestGoneListener): () => void {
-  friendRequestGoneListeners.add(fn);
-  return () => {
-    friendRequestGoneListeners.delete(fn);
-  };
-}
-
-export function onFriendAccepted(fn: FriendAcceptedListener): () => void {
-  friendAcceptedListeners.add(fn);
-  return () => {
-    friendAcceptedListeners.delete(fn);
   };
 }
 
@@ -349,7 +278,7 @@ export function sendMessage(data: SendMessagePayload): Promise<ChatMessage> {
       return;
     }
     socket
-      .timeout(20000)
+      .timeout(8000)
       .emit(
         'message:send',
         data,

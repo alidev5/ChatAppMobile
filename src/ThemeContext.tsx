@@ -1,56 +1,34 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
 import { StyleSheet } from 'react-native';
-import { darkColors, lightColors, makeShadow, makeTypography, type ColorTokens } from './theme';
-import { loadThemeMode, saveThemeMode, type ThemeMode } from './core/storage';
+import { lightColors, makeShadow, makeTypography, type ColorTokens } from './theme';
 
 export type ThemeContextValue = {
-  mode: ThemeMode;
-  isDark: boolean;
+  mode: 'light';
+  isDark: false;
   colors: ColorTokens;
   typography: ReturnType<typeof makeTypography>;
   shadow: ReturnType<typeof makeShadow>;
   setDark: (dark: boolean) => void;
 };
 
-export const ThemeContext = createContext<ThemeContextValue | null>(null);
+const lightValue: ThemeContextValue = {
+  mode: 'light',
+  isDark: false,
+  colors: lightColors,
+  typography: makeTypography(lightColors),
+  shadow: makeShadow(false),
+  setDark: () => {},
+};
 
+export const ThemeContext = createContext<ThemeContextValue>(lightValue);
+
+/** Kept so leftover Stitch screens still compile. Always light — dark mode was after the 2:08 AM baseline. */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [mode, setMode] = useState<ThemeMode>('light');
-
-  useEffect(() => {
-    loadThemeMode()
-      .then(saved => {
-        if (saved) setMode(saved);
-      })
-      .catch(() => {});
-  }, []);
-
-  const setDark = useCallback((dark: boolean) => {
-    const next: ThemeMode = dark ? 'dark' : 'light';
-    setMode(next);
-    saveThemeMode(next).catch(() => {});
-  }, []);
-
-  const value = useMemo<ThemeContextValue>(() => {
-    const isDark = mode === 'dark';
-    const palette = isDark ? darkColors : lightColors;
-    return {
-      mode,
-      isDark,
-      colors: palette,
-      typography: makeTypography(palette),
-      shadow: makeShadow(isDark),
-      setDark,
-    };
-  }, [mode, setDark]);
-
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  return <ThemeContext.Provider value={lightValue}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme(): ThemeContextValue {
-  const ctx = useContext(ThemeContext);
-  if (!ctx) throw new Error('useTheme must be used within ThemeProvider');
-  return ctx;
+  return useContext(ThemeContext) || lightValue;
 }
 
 export function useColors(): ColorTokens {

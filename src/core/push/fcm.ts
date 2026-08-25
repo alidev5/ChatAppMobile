@@ -3,7 +3,7 @@ import { api } from '../api/endpoints';
 import { emitFcmToken } from '../socket';
 import { getStableHardwareId } from '../storage';
 
-export type OpenChat = { conversationId: string; otherUsername: string; messageId?: string };
+export type OpenChat = { conversationId: string; otherUsername: string };
 type RemoteMsg = {
   notification?: { title?: string; body?: string };
   data?: Record<string, string>;
@@ -28,19 +28,7 @@ function openChat(chat: OpenChat) {
   onOpenChat?.({
     conversationId,
     otherUsername: displayName(chat.otherUsername),
-    messageId: chat.messageId ? String(chat.messageId) : undefined,
   });
-}
-
-export async function takePrefetchedMessages(): Promise<Record<string, unknown>[]> {
-  try {
-    const raw = await localPush?.takePrefetchedMessages?.();
-    if (!raw) return [];
-    const list = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return Array.isArray(list) ? list.filter(m => m && m.id && m.conversationId) : [];
-  } catch {
-    return [];
-  }
 }
 
 export function consumeLaunchChat() {
@@ -77,9 +65,6 @@ type LocalPushNative = {
   cancelAll?: () => void;
   getLaunchChat?: () => Promise<OpenChat | null>;
   getFcmToken?: () => Promise<string>;
-  prefetchNow?: (messageId: string) => void;
-  stashPrefetchedJson?: (body: string) => void;
-  takePrefetchedMessages?: () => Promise<string>;
 };
 
 const localPush = NativeModules.LocalPush as LocalPushNative | undefined;
@@ -116,7 +101,8 @@ export function clearAllNotifications() {
 }
 
 function shouldShowTray(conversationId: string): boolean {
-  if (AppState.currentState !== 'active') return true;
+  // Background / killed: native FCM owns the tray + delivered ACK.
+  if (AppState.currentState !== 'active') return false;
   if (activeConversationId && conversationId === activeConversationId) return false;
   if (foregroundSurface === 'chats') return false;
   return true;
@@ -132,9 +118,6 @@ export function notifyIncomingMessage(msg: {
 }) {
   const conversationId = String(msg.conversationId || '');
   if (!conversationId) return;
-  // Background notifications come from FCM. Local tray is only for when the
-  // app is open but this chat is not on screen.
-  if (AppState.currentState !== 'active') return;
   if (!shouldShowTray(conversationId)) return;
   const name = displayName(msg.otherUsername);
   showTray(name, previewFromMessage(msg), conversationId, name, String(msg.id || ''));
@@ -255,8 +238,7 @@ function attachListeners() {
     messaging().onNotificationOpenedApp((remote: RemoteMsg) => {
       const conversationId = remote?.data?.conversationId;
       const otherUsername = displayName(remote?.data?.otherUsername || 'Someone');
-      const messageId = remote?.data?.messageId;
-      if (conversationId) openChat({ conversationId, otherUsername, messageId });
+      if (conversationId) openChat({ conversationId, otherUsername });
     });
     messaging()
       .getInitialNotification()
@@ -265,7 +247,6 @@ function attachListeners() {
           openChat({
             conversationId: String(initial.data.conversationId),
             otherUsername: displayName(initial.data.otherUsername || 'Someone'),
-            messageId: initial.data.messageId,
           });
         }
       })

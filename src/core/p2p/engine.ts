@@ -62,7 +62,6 @@ type Handlers = {
     direction: 'send' | 'receive';
   }) => void;
   onError: (message: string) => void;
-  onDecline?: () => void;
   onCancelled?: () => void;
   onIncomingCleared: () => void;
 };
@@ -88,13 +87,10 @@ type Session = {
 let session: Session | null = null;
 let incoming: P2pIncoming | null = null;
 let acceptWaiter: ((ok: boolean) => void) | null = null;
-let waitingSendId: string | null = null;
-let waitingConversationId: string | null = null;
 let channelWatch: ReturnType<typeof setTimeout> | null = null;
 let failMessage = '';
 const localByTransfer = new Map<string, string>();
 const pendingIceByTransfer = new Map<string, unknown[]>();
-const pendingOfferByTransfer = new Map<string, unknown>();
 
 export function rememberP2pFile(transferId: string, localUri: string) {
   if (transferId && localUri) localByTransfer.set(transferId, localUri);
@@ -134,8 +130,6 @@ function watchChannelOpen() {
 
 function closeSession() {
   clearChannelWatch();
-  waitingSendId = null;
-  waitingConversationId = null;
   try {
     session?.dc?.close();
   } catch {
@@ -150,19 +144,14 @@ function closeSession() {
   acceptWaiter = null;
 }
 
-export function cancelP2pTransfer(transferId?: string) {
-  const activeId = session?.transferId || incoming?.transferId || waitingSendId;
-  if (transferId && activeId && transferId !== activeId) return;
-  if (!session && !incoming && !acceptWaiter && !waitingSendId) return;
+export function cancelP2pTransfer() {
   failMessage = 'Cancelled';
   const s = session;
   const inc = incoming;
-  const conversationId = s?.conversationId || inc?.conversationId || waitingConversationId;
-  const id = s?.transferId || inc?.transferId || waitingSendId;
-  waitingSendId = null;
-  waitingConversationId = null;
-  if (conversationId && id) {
-    emitP2pSignal({ conversationId, transferId: id, type: 'cancel' });
+  const conversationId = s?.conversationId || inc?.conversationId;
+  const transferId = s?.transferId || inc?.transferId;
+  if (conversationId && transferId) {
+    emitP2pSignal({ conversationId, transferId, type: 'cancel' });
   }
   if (acceptWaiter) {
     const w = acceptWaiter;
@@ -476,12 +465,8 @@ async function applyIce(candidate: unknown) {
   if (!session) return;
   const payload = plainIce(candidate);
   if (!payload) return;
-  if (!session.pc.remoteDescription) {
-    session.pendingRemoteIce.push(payload);
-    return;
-  }
   try {
-    await session.pc.addIceCandidate(new RTCIceCandidate(payload as never));
+    await session.pc.addIceCandidate(new RTCIceCandidate(payload));
   } catch {
     session.pendingRemoteIce.push(payload);
   }
@@ -525,6 +510,14 @@ export async function startP2pSend(opts: {
 
   const transferId =
     opts.transferId || `p2p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  handlers?.onProgress({
+    transferId,
+    conversationId: opts.conversationId,
+    fileName: opts.fileName,
+    sent: 0,
+    total: opts.size || 1,
+    direction: 'send',
+  });
   mustEmit({
     conversationId: opts.conversationId,
     transferId,
@@ -535,8 +528,6 @@ export async function startP2pSend(opts: {
       size: opts.size,
     },
   });
-  waitingSendId = transferId;
-  waitingConversationId = opts.conversationId;
 
   const accepted = await new Promise<boolean>(resolve => {
     acceptWaiter = resolve;
@@ -548,29 +539,12 @@ export async function startP2pSend(opts: {
     }, 45000);
   });
   if (!accepted) {
-    const declined = failMessage === 'They declined';
-    const cancelledByMe = failMessage === 'Cancelled';
-    const msg = failMessage || 'They did not accept in time';
+    const msg = failMessage || 'They declined or did not accept in time';
     failMessage = '';
-    waitingSendId = null;
-    waitingConversationId = null;
-    if (cancelledByMe) throw new Error('Cancelled');
+    if (msg === 'Cancelled') throw new Error('Cancelled');
     emitP2pSignal({ conversationId: opts.conversationId, transferId, type: 'cancel' });
-    if (declined) handlers?.onDecline?.();
-    else handlers?.onError(msg);
     throw new Error(msg);
   }
-  waitingSendId = null;
-  waitingConversationId = null;
-
-  handlers?.onProgress({
-    transferId,
-    conversationId: opts.conversationId,
-    fileName: namedForSave(opts.fileName, opts.mime),
-    sent: 0,
-    total: opts.size || 1,
-    direction: 'send',
-  });
 
   const pc = new RTCPeerConnection(iceConfig());
   session = {
@@ -659,17 +633,6 @@ export async function acceptIncoming() {
     type: 'accept',
   });
   watchChannelOpen();
-
-  const earlyOffer = pendingOfferByTransfer.get(req.transferId);
-  if (earlyOffer) {
-    pendingOfferByTransfer.delete(req.transferId);
-    await handleP2pSignal({
-      conversationId: req.conversationId,
-      transferId: req.transferId,
-      type: 'offer',
-      payload: earlyOffer,
-    });
-  }
 }
 
 export async function handleP2pSignal(msg: P2pSignal) {
@@ -725,27 +688,17 @@ export async function handleP2pSignal(msg: P2pSignal) {
   }
 
   if (msg.type === 'reject' || msg.type === 'cancel') {
-    const forWaiter = !!waitingSendId && waitingSendId === msg.transferId;
-    const forIncoming = incoming?.transferId === msg.transferId;
-    const forSession = session?.transferId === msg.transferId;
-    if (!forWaiter && !forIncoming && !forSession) return;
-    if (msg.type === 'reject') failMessage = 'They declined';
-    if (msg.type === 'cancel') failMessage = 'They cancelled';
-    if (forWaiter && acceptWaiter) {
+    if (acceptWaiter) {
       const w = acceptWaiter;
       acceptWaiter = null;
       w(false);
     }
-    if (forWaiter) {
-      waitingSendId = null;
-      waitingConversationId = null;
-    }
-    if (forIncoming) {
+    if (incoming?.transferId === msg.transferId) {
       incoming = null;
       handlers?.onIncomingCleared();
     }
-    if (forSession) {
-      handlers?.onError(msg.type === 'reject' ? 'They declined' : 'They cancelled');
+    if (session?.transferId === msg.transferId) {
+      handlers?.onError('Direct transfer cancelled');
       closeSession();
     }
     return;
@@ -756,40 +709,30 @@ export async function handleP2pSignal(msg: P2pSignal) {
     return;
   }
 
-  if (!session || session.transferId !== msg.transferId) {
-    if (msg.type === 'offer') {
-      pendingOfferByTransfer.set(msg.transferId, msg.payload);
-    }
+  if (!session || session.transferId !== msg.transferId) return;
+
+  if (msg.type === 'offer' && session.role === 'receiver') {
+    const offer = plainSdp(msg.payload);
+    if (!offer) return;
+    await session.pc.setRemoteDescription(new RTCSessionDescription(offer as never));
+    const answer = await session.pc.createAnswer();
+    await session.pc.setLocalDescription(answer);
+    const sdp = plainSdp(session.pc.localDescription) || plainSdp(answer);
+    if (!sdp) return;
+    emitP2pSignal({
+      conversationId: session.conversationId,
+      transferId: session.transferId,
+      type: 'answer',
+      payload: sdp,
+    });
+    await flushIce();
     return;
   }
 
-  try {
-    if (msg.type === 'offer' && session.role === 'receiver') {
-      const offer = plainSdp(msg.payload);
-      if (!offer) return;
-      await session.pc.setRemoteDescription(new RTCSessionDescription(offer as never));
-      const answer = await session.pc.createAnswer();
-      await session.pc.setLocalDescription(answer);
-      const sdp = plainSdp(session.pc.localDescription) || plainSdp(answer);
-      if (!sdp) return;
-      emitP2pSignal({
-        conversationId: session.conversationId,
-        transferId: session.transferId,
-        type: 'answer',
-        payload: sdp,
-      });
-      await flushIce();
-      return;
-    }
-
-    if (msg.type === 'answer' && session.role === 'sender') {
-      const answer = plainSdp(msg.payload);
-      if (!answer) return;
-      await session.pc.setRemoteDescription(new RTCSessionDescription(answer as never));
-      await flushIce();
-    }
-  } catch (err) {
-    handlers?.onError(err instanceof Error ? err.message : 'Direct connection failed');
-    closeSession();
+  if (msg.type === 'answer' && session.role === 'sender') {
+    const answer = plainSdp(msg.payload);
+    if (!answer) return;
+    await session.pc.setRemoteDescription(new RTCSessionDescription(answer as never));
+    await flushIce();
   }
 }

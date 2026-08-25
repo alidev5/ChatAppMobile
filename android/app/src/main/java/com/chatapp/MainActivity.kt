@@ -40,11 +40,8 @@ class MainActivity : ReactActivity() {
       val name = incoming.getStringExtra(LocalPushModule.EXTRA_NAME)
         ?: incoming.getStringExtra("otherUsername")
         ?: "Someone"
-      val messageId = incoming.getStringExtra(LocalPushModule.EXTRA_MSG)
-        ?: incoming.getStringExtra("messageId")
-      LocalPushModule.stashLaunch(conv, name, messageId)
+      LocalPushModule.stashLaunch(conv, name)
       incoming.removeExtra(LocalPushModule.EXTRA_CONV)
-      incoming.removeExtra(LocalPushModule.EXTRA_MSG)
     } catch (_: Exception) {
       // Never crash the activity over a notification extra.
     }

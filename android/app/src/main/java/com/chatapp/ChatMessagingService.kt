@@ -21,7 +21,6 @@ class ChatMessagingService : ReactNativeFirebaseMessagingService() {
     }
     if (messageId.isNotEmpty()) {
       LocalPushModule.ackDelivered(this, messageId)
-      LocalPushModule.prefetchMessage(this, messageId)
     }
     super.onMessageReceived(remoteMessage)
   }

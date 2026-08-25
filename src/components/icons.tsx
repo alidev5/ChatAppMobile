@@ -10,7 +10,6 @@ import {
   MessageCircle,
   Plus,
   Radio,
-  Reply,
   Search,
   SendHorizontal,
   Settings,
@@ -90,8 +89,4 @@ export function DirectIcon({ color, size = 22 }: IconProps) {
 
 export function ChevronRightIcon({ color, size = 20 }: IconProps) {
   return <ChevronRight color={color} size={size} strokeWidth={stroke} />;
-}
-
-export function ReplyIcon({ color, size = 18 }: IconProps) {
-  return <Reply color={color} size={size} strokeWidth={2.25} />;
 }

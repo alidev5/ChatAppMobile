@@ -14,10 +14,10 @@ import { onP2pSignal, waitUntilSocketConnected } from '../socket';
 import { useToast } from '../../components/Toast';
 import { radius, spacing, type ColorTokens, makeTypography } from '../../theme';
 import { useThemedStyles } from '../../ThemeContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   acceptIncoming as acceptIncomingEngine,
   cancelP2pTransfer,
-  getIncoming,
   handleP2pSignal,
   rejectIncoming as rejectIncomingEngine,
   setP2pHandlers,
@@ -30,7 +30,6 @@ import { formatBytes } from './types';
 type P2pContextValue = {
   incoming: P2pIncoming | null;
   progress: P2pProgress | null;
-  cancelTransfer: (transferId?: string) => void;
   sendDirect: (opts: {
     conversationId: string;
     localUri: string;
@@ -79,20 +78,13 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       onError: message => {
         setProgress(null);
         setIncoming(null);
-        failActiveP2p(message);
-        if (!/cancel/i.test(message)) {
-          showToast('Direct transfer failed', message, 'danger');
-        }
-      },
-      onDecline: () => {
-        setProgress(null);
-        setIncoming(null);
-        failActiveP2p('They declined');
+        failActiveP2p();
+        showToast('Direct transfer failed', message, 'danger');
       },
       onCancelled: () => {
         setProgress(null);
         setIncoming(null);
-        failActiveP2p('Cancelled');
+        failActiveP2p();
       },
     });
 
@@ -128,21 +120,46 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const cancelTransfer = useCallback((transferId?: string) => {
-    cancelP2pTransfer(transferId);
-  }, []);
-
   const incomingName =
     conversations.find(c => c.id === incoming?.conversationId)?.otherUsername || 'Someone';
+  const insets = useSafeAreaInsets();
+  const pct =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.sent / progress.total) * 100))
+      : 0;
 
   const value = useMemo(
-    () => ({ incoming, progress, sendDirect, cancelTransfer }),
-    [incoming, progress, sendDirect, cancelTransfer]
+    () => ({ incoming, progress, sendDirect }),
+    [incoming, progress, sendDirect]
   );
 
   return (
     <P2pContext.Provider value={value}>
       {children}
+      {progress ? (
+        <View style={[styles.progressHost, { bottom: insets.bottom + 12 }]}>
+          <View style={styles.progressCard}>
+            <Text style={styles.progressTitle} numberOfLines={1}>
+              {progress.direction === 'send' ? 'Sending directly' : 'Receiving'} · {progress.fileName}
+            </Text>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${pct}%` }]} />
+            </View>
+            <View style={styles.progressRow}>
+              <Text style={styles.progressMeta}>
+                {formatBytes(progress.sent)}
+                {progress.total ? ` / ${formatBytes(progress.total)}` : ''} · {pct}%
+              </Text>
+              <Pressable
+                onPress={cancelP2pTransfer}
+                hitSlop={8}
+                style={({ pressed }) => [styles.cancelBtn, pressed && { opacity: 0.7 }]}>
+                <Text style={styles.cancelText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
       <Modal
         visible={!!incoming}
         transparent
@@ -158,20 +175,15 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
             <Text style={styles.hint}>Both of you must stay in the app until it finishes.</Text>
             <View style={styles.row}>
               <Pressable
-                onPress={() => {
-                  const req = getIncoming();
-                  if (req) cancelP2pTransfer(req.transferId);
-                }}
+                onPress={rejectIncomingEngine}
                 style={({ pressed }) => [styles.btn, styles.btnGhost, pressed && { opacity: 0.7 }]}>
-                <Text style={styles.btnGhostText}>Cancel</Text>
+                <Text style={styles.btnGhostText}>Decline</Text>
               </Pressable>
               <Pressable
                 onPress={() => {
                   const req = incoming;
-                  void (async () => {
-                    await acceptIncomingEngine();
-                    if (req) beginP2pReceive(req);
-                  })();
+                  void acceptIncomingEngine();
+                  if (req) beginP2pReceive(req);
                 }}
                 style={({ pressed }) => [styles.btn, styles.btnPrimary, pressed && { opacity: 0.85 }]}>
                 <Text style={styles.btnPrimaryText}>Accept</Text>

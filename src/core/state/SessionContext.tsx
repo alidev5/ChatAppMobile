@@ -17,8 +17,7 @@ import {
 import { setTokens, setForceLogoutHandler, hasSessionTokens, refreshIfExpiringSoon } from '../api/client';
 import { saveSession, loadSession, clearSession } from '../storage';
 import { getDeviceInfo } from '../deviceInfo';
-import { connectSocket, disconnectSocket, emitAppPresence, isSocketConnected, onPrivacyUpdated } from '../socket';
-import { applyPrivacyUpdate, loadPrivacy, resetPrivacy } from '../privacy';
+import { connectSocket, disconnectSocket, emitAppPresence } from '../socket';
 import { registerPushToken, listenForPushTokenRefresh } from '../push/fcm';
 
 type SessionUser = { id: string; username: string };
@@ -52,7 +51,6 @@ type SessionContextValue = {
 const SessionContext = createContext<SessionContextValue | null>(null);
 
 const SESSION_PING_MS = 2000;
-const SESSION_PING_CONNECTED_MS = 12000;
 
 function isNeedsApproval(data: LoginResponse): data is LoginNeedsApproval {
   return (data as LoginNeedsApproval).needsApproval === true;
@@ -83,7 +81,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setRefreshTokenValue(null);
     setTokens(null, null);
-    resetPrivacy();
     disconnectSocket();
     await clearSession();
   }, []);
@@ -126,21 +123,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user]);
 
-  useEffect(() => {
-    if (!user) return;
-    loadPrivacy().catch(() => {});
-    return onPrivacyUpdated(data => applyPrivacyUpdate(data));
-  }, [user]);
-
   // Fast session ping on every authenticated screen (Home, Chat, Devices…).
   useEffect(() => {
     if (!user) return;
-    let lastPing = 0;
     const tick = () => {
       if (!hasSessionTokens()) return;
-      const minGap = isSocketConnected() ? SESSION_PING_CONNECTED_MS : SESSION_PING_MS;
-      if (lastPing && Date.now() - lastPing < minGap) return;
-      lastPing = Date.now();
       void refreshIfExpiringSoon().then(() => api.checkSession()).catch(() => {
         // Hard 401s still sign out via the force-logout handler.
         // Network / expired-token refresh failures are retried on the next tick.
@@ -148,27 +135,19 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     };
     tick();
     const interval = setInterval(tick, SESSION_PING_MS);
-    let awayTimer: ReturnType<typeof setTimeout> | null = null;
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') {
-        if (awayTimer) {
-          clearTimeout(awayTimer);
-          awayTimer = null;
-        }
         connectSocket();
         emitAppPresence(true);
         tick();
         return;
       }
-      if (awayTimer) clearTimeout(awayTimer);
-      awayTimer = setTimeout(() => {
-        awayTimer = null;
-        emitAppPresence(false);
-      }, 4000);
+      // Tell the server immediately so FCM is not skipped. The server still
+      // waits ~4s before dropping the green online dot (recents flicker).
+      emitAppPresence(false);
     });
     return () => {
       clearInterval(interval);
-      if (awayTimer) clearTimeout(awayTimer);
       sub.remove();
     };
   }, [user]);

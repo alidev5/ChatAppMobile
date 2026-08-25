@@ -207,9 +207,8 @@ export function Input({
       <View
         style={[
           styles.inputWrap,
-          focused && !disabled && !error && { borderColor: colors.primary, backgroundColor: colors.surface },
+          focused && !disabled && { borderColor: colors.primary, backgroundColor: colors.surface },
           !!error && !disabled && { borderColor: colors.danger },
-          !error && !!hint && hintColor === colors.success && { borderColor: colors.success },
           disabled && styles.inputWrapDisabled,
         ]}>
         <TextInput

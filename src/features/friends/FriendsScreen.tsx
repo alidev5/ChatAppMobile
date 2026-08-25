@@ -5,7 +5,6 @@ import type { ConversationSummary } from '../../core/api/endpoints';
 import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
-import { setCachedMessaging } from '../../core/messaging';
 import { Avatar, Button, EmptyState } from '../../components/ui';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ChevronRightIcon, PeopleIcon } from '../../components/icons';
@@ -21,10 +20,8 @@ type PendingConfirm =
 
 export function FriendsScreen({
   onOpenConversation,
-  onIncomingCountChange,
 }: {
   onOpenConversation: (conversation: ConversationSummary) => void;
-  onIncomingCountChange?: (count: number) => void;
 }) {
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
@@ -42,7 +39,6 @@ export function FriendsScreen({
       const [reqs, frs] = await Promise.all([api.getFriendRequests(), api.getFriends()]);
       setRequests(reqs);
       setFriends(frs);
-      onIncomingCountChange?.(reqs.incoming.length);
       if (user) {
         const prev = await loadAccountCache(user.id);
         await saveAccountCache(user.id, {
@@ -59,10 +55,9 @@ export function FriendsScreen({
         setRequests(prev =>
           prev.incoming.length || prev.outgoing.length ? prev : cached.requests
         );
-        onIncomingCountChange?.(cached.requests.incoming.length);
       }
     }
-  }, [user, onIncomingCountChange]);
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
@@ -119,12 +114,6 @@ export function FriendsScreen({
     try {
       if (confirm.type === 'unfriend') {
         await api.unfriend(confirm.username);
-        setCachedMessaging(confirm.username, {
-          canMessage: false,
-          friends: false,
-          blockedByMe: false,
-          blockedByThem: false,
-        });
         await Promise.all([load(), refreshConversations()]);
       } else if (confirm.type === 'cancel') {
         await api.cancelFriendRequest(confirm.id);

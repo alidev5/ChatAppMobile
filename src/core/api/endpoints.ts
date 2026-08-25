@@ -60,13 +60,6 @@ export type ConversationSummary = {
 export type MessageType = 'text' | 'image' | 'file' | 'video';
 export type MessageStatus = 'sent' | 'delivered' | 'seen';
 
-export type ReplyTo = {
-  messageId?: string | null;
-  senderUsername: string;
-  type: MessageType;
-  preview: string;
-};
-
 export type ChatMessage = {
   id: string;
   conversationId: string;
@@ -83,7 +76,6 @@ export type ChatMessage = {
   editedAt?: string | null;
   deletedAt?: string | null;
   canDeleteForEveryone?: boolean;
-  replyTo?: ReplyTo | null;
 };
 
 export type DeleteMessageScope = 'me' | 'everyone';
@@ -96,13 +88,6 @@ export type PresenceResponse = {
   userId?: string;
   online: boolean;
   lastSeenAt: string | null;
-};
-
-export type PrivacySettings = {
-  hideLastSeen: boolean;
-  hideOnline: boolean;
-  hideReadReceipts: boolean;
-  hidePresence?: boolean;
 };
 
 export type MediaUploadResponse = {
@@ -134,8 +119,6 @@ export type SendMessagePayload = {
   mediaName?: string | null;
   mediaMimeType?: string | null;
   clientMsgId: string;
-  replyTo?: ReplyTo | null;
-  notifyPreview?: string | null;
 };
 
 export type BlockedUser = {
@@ -223,9 +206,6 @@ export const api = {
       { email }
     ),
 
-  verifyResetOtp: (email: string, otp: string) =>
-    publicPost<{ ok: boolean }>('/auth/verify-reset-otp', { email, otp }),
-
   resetPassword: (email: string, otp: string, newPassword: string) =>
     publicPost<{ ok: boolean; message: string }>('/auth/reset-password', {
       email,
@@ -250,11 +230,6 @@ export const api = {
 
   getPresence: (username: string) =>
     request<PresenceResponse>('GET', `/users/presence/${encodeURIComponent(username)}`),
-
-  getPrivacy: () => request<PrivacySettings>('GET', '/users/me/privacy'),
-
-  updatePrivacy: (body: Partial<PrivacySettings>) =>
-    request<PrivacySettings>('PATCH', '/users/me/privacy', body),
 
   sendFriendRequest: (toUsername: string) =>
     request<{ id: string }>('POST', '/friend-requests', { toUsername }),
@@ -297,19 +272,9 @@ export const api = {
     messageIds?: string[];
   }) => request<{ messages: ChatMessage[] }>('POST', '/messages/seen', body),
 
-  markConversationRead: (conversationId: string) =>
-    request<{ ok: boolean; conversationId: string }>(
-      'POST',
-      `/conversations/${encodeURIComponent(conversationId)}/read`
-    ),
-
-  getMessages: (
-    conversationId: string,
-    opts: { before?: string; after?: string; limit?: number } = {}
-  ) => {
+  getMessages: (conversationId: string, opts: { before?: string; limit?: number } = {}) => {
     const params = new URLSearchParams();
     if (opts.before) params.set('before', opts.before);
-    if (opts.after) params.set('after', opts.after);
     if (opts.limit) params.set('limit', String(opts.limit));
     const qs = params.toString();
     return request<ChatMessage[]>(
@@ -317,9 +282,6 @@ export const api = {
       `/conversations/${conversationId}/messages${qs ? `?${qs}` : ''}`
     );
   },
-
-  getMessage: (messageId: string) =>
-    request<ChatMessage>('GET', `/messages/${encodeURIComponent(messageId)}`),
 
   uploadMedia: (
     file: {

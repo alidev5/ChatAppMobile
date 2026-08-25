@@ -4,14 +4,12 @@ import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { api } from '../../core/api/endpoints';
 import { isSocketConnected, onPresence } from '../../core/socket';
-import { useHideOnline } from '../../core/privacy';
 import { ReceiptTicks } from '../../core/chat/ticks';
 import { Avatar, EmptyState } from '../../components/ui';
 import { CheckCircle } from '../../components/CheckCircle';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ChatIcon, CloseIcon, TrashIcon } from '../../components/icons';
-import { spacing, makeTypography, type ColorTokens } from '../../theme';
-import { useColors, useThemedStyles } from '../../ThemeContext';
+import { colors, spacing, typography } from '../../theme';
 import type { ConversationSummary } from '../../core/api/endpoints';
 
 function formatTime(iso: string | null): string {
@@ -47,15 +45,16 @@ export function ConversationsScreen({
 }) {
   const { conversations, refreshConversations, deleteConversations } = useChat();
   const { user } = useSession();
-  const hideOnline = useHideOnline();
-  const colors = useColors();
-  const styles = useThemedStyles(makeStyles);
   const [refreshing, setRefreshing] = useState(false);
   const [onlineByUser, setOnlineByUser] = useState<Record<string, boolean>>({});
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const selecting = selectedIds.length > 0;
+
+  useEffect(() => {
+    refreshConversations().catch(() => {});
+  }, [refreshConversations]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -66,20 +65,14 @@ export function ConversationsScreen({
     return () => clearInterval(interval);
   }, [refreshConversations]);
 
-  const presenceNames = conversations
-    .map(c => c.otherUsername)
-    .filter((n): n is string => !!n)
-    .slice(0, 20);
-
   useEffect(() => {
     let cancelled = false;
-    const names = presenceNames;
+    const names = conversations
+      .map(c => c.otherUsername)
+      .filter((n): n is string => !!n)
+      .slice(0, 20);
 
     const pollPresence = async () => {
-      if (hideOnline) {
-        if (!cancelled) setOnlineByUser({});
-        return;
-      }
       if (names.length === 0) return;
       const entries = await Promise.all(
         names.map(async username => {
@@ -96,19 +89,17 @@ export function ConversationsScreen({
 
     pollPresence().catch(() => {});
     const interval = setInterval(() => {
-      if (isSocketConnected()) return;
       pollPresence().catch(() => {});
     }, 30000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [hideOnline, presenceNames.join('|')]);
+  }, [conversations]);
 
   useEffect(() => {
     return onPresence(
       data => {
-        if (hideOnline) return;
         setOnlineByUser(prev => {
           const conv = conversations.find(c => String(c.otherUserId) === String(data.userId));
           if (!conv?.otherUsername) return prev;
@@ -123,7 +114,7 @@ export function ConversationsScreen({
         });
       }
     );
-  }, [conversations, hideOnline]);
+  }, [conversations]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -181,7 +172,7 @@ export function ConversationsScreen({
         }
         renderItem={({ item }) => {
           const name = item.otherUsername || '?';
-          const isOnline = !hideOnline && !!(item.otherUsername && onlineByUser[item.otherUsername]);
+          const isOnline = !!(item.otherUsername && onlineByUser[item.otherUsername]);
           const unread = item.unreadCount || 0;
           const mine = !!(item.lastMessage && String(item.lastMessage.senderId) === String(user?.id));
           const showTicks = !selecting && mine;
@@ -219,7 +210,7 @@ export function ConversationsScreen({
                 </View>
                 <View style={styles.rowBottom}>
                   {showTicks ? (
-                    <ReceiptTicks status={item.lastMessage?.status} size={15} />
+                    <ReceiptTicks status={item.lastMessage?.status} size={16} />
                   ) : null}
                   <Text
                     style={[styles.rowPreview, unread > 0 && styles.rowPreviewUnread]}
@@ -256,19 +247,17 @@ export function ConversationsScreen({
   );
 }
 
-function makeStyles(c: ColorTokens) {
-  const typo = makeTypography(c);
-  return StyleSheet.create({
+const styles = StyleSheet.create({
   wrap: {
     flex: 1,
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   selectBar: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
-    backgroundColor: c.primarySoft,
+    backgroundColor: colors.primarySoft,
     gap: spacing.sm,
   },
   selectIconBtn: {
@@ -281,11 +270,11 @@ function makeStyles(c: ColorTokens) {
     flex: 1,
     fontSize: 17,
     fontWeight: '700',
-    color: c.textPrimary,
+    color: colors.textPrimary,
   },
   list: {
     flex: 1,
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   row: {
     flexDirection: 'row',
@@ -294,13 +283,13 @@ function makeStyles(c: ColorTokens) {
     paddingHorizontal: 20,
     paddingVertical: 11,
     gap: spacing.md,
-    backgroundColor: c.surface,
+    backgroundColor: colors.surface,
   },
   rowSelected: {
-    backgroundColor: c.primarySoft,
+    backgroundColor: colors.primarySoft,
   },
   rowPressed: {
-    backgroundColor: c.background,
+    backgroundColor: colors.background,
   },
   checkWrap: {
     marginRight: 2,
@@ -315,9 +304,9 @@ function makeStyles(c: ColorTokens) {
     width: 13,
     height: 13,
     borderRadius: 7,
-    backgroundColor: c.success,
+    backgroundColor: colors.success,
     borderWidth: 2.5,
-    borderColor: c.surface,
+    borderColor: colors.surface,
   },
   rowBody: {
     flex: 1,
@@ -325,7 +314,7 @@ function makeStyles(c: ColorTokens) {
   },
   rowBodyBorder: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: c.border,
+    borderBottomColor: colors.border,
     paddingBottom: 12,
   },
   rowTop: {
@@ -335,7 +324,7 @@ function makeStyles(c: ColorTokens) {
     marginBottom: 3,
   },
   rowName: {
-    ...typo.subheading,
+    ...typography.subheading,
     flex: 1,
     marginRight: spacing.sm,
   },
@@ -343,10 +332,10 @@ function makeStyles(c: ColorTokens) {
     fontWeight: '700',
   },
   rowTime: {
-    ...typo.small,
+    ...typography.small,
   },
   rowTimeUnread: {
-    color: c.primary,
+    color: colors.primary,
     fontWeight: '700',
   },
   rowBottom: {
@@ -360,11 +349,11 @@ function makeStyles(c: ColorTokens) {
     marginRight: 2,
   },
   rowPreview: {
-    ...typo.caption,
+    ...typography.caption,
     flex: 1,
   },
   rowPreviewUnread: {
-    color: c.textPrimary,
+    color: colors.textPrimary,
     fontWeight: '600',
   },
   badge: {
@@ -372,7 +361,7 @@ function makeStyles(c: ColorTokens) {
     height: 20,
     borderRadius: 10,
     paddingHorizontal: 6,
-    backgroundColor: c.primary,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -381,5 +370,4 @@ function makeStyles(c: ColorTokens) {
     fontSize: 11,
     fontWeight: '700',
   },
-  });
-}
+});
