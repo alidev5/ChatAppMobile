@@ -5,6 +5,7 @@ import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from 
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from './core/state/SessionContext';
+import { E2eProvider, useE2e } from './core/e2e/E2eContext';
 import { ChatProvider } from './core/state/ChatContext';
 import { P2pProvider } from './core/p2p/P2pContext';
 import { setPushOpenHandler, consumeLaunchChat, flushLaunchChat } from './core/push/fcm';
@@ -14,19 +15,27 @@ import { SignupScreen } from './auth/SignupScreen';
 import { VerificationPendingScreen } from './auth/VerificationPendingScreen';
 import { DeviceApprovalScreen } from './auth/DeviceApprovalScreen';
 import { LoginOtpScreen } from './auth/LoginOtpScreen';
+import { ForgotPasswordScreen } from './auth/ForgotPasswordScreen';
+import { ResetPasswordScreen } from './auth/ResetPasswordScreen';
+import { SetupE2eScreen } from './auth/SetupE2eScreen';
+import { RestoreE2eScreen } from './auth/RestoreE2eScreen';
 import { HomeScreen } from './HomeScreen';
+import { SecurityScreen } from './features/security/SecurityScreen';
+import { PrivacyScreen } from './features/privacy/PrivacyScreen';
 import { ChatScreen } from './features/chat/ChatScreen';
 import { DevicesScreen } from './features/devices/DevicesScreen';
 import { BlockedUsersScreen } from './features/blocks/BlockedUsersScreen';
 import { BrandMark } from './components/BrandMark';
-import { colors } from './theme';
+import { ThemeProvider, useTheme } from './ThemeContext';
 import type { ConversationSummary } from './core/api/endpoints';
 
 registerGlobals();
 
 export type RootStackParamList = {
-  Login: undefined;
+  Login: { notice?: string } | undefined;
   Signup: undefined;
+  ForgotPassword: undefined;
+  ResetPassword: { email: string; emailMasked?: string; cooldownSeconds?: number };
   VerificationPending: { email: string };
   DeviceApproval: { message?: string };
   LoginOtp: {
@@ -36,17 +45,19 @@ export type RootStackParamList = {
     cooldownSeconds?: number;
   };
   Home: undefined;
-  Chat: { conversationId: string; otherUsername: string };
+  Chat: { conversationId: string; otherUsername: string; messageId?: string };
   Devices: undefined;
   Blocked: undefined;
+  Security: undefined;
+  Privacy: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-let pendingPushChat: { conversationId: string; otherUsername: string } | null = null;
+let pendingPushChat: { conversationId: string; otherUsername: string; messageId?: string } | null = null;
 
-function goToChatFromPush(chat: { conversationId: string; otherUsername: string }) {
+function goToChatFromPush(chat: { conversationId: string; otherUsername: string; messageId?: string }) {
   if (navigationRef.isReady()) {
     navigationRef.navigate('Chat', chat);
   } else {
@@ -61,17 +72,41 @@ function flushPendingPushChat() {
   navigationRef.navigate('Chat', chat);
 }
 
-const navTheme = {
-  ...DefaultTheme,
-  colors: {
-    ...DefaultTheme.colors,
-    background: colors.background,
-    primary: colors.primary,
-  },
-};
+function ThemedNavigation({ children }: { children: React.ReactNode }) {
+  const { colors, isDark } = useTheme();
+  const navTheme = {
+    ...DefaultTheme,
+    dark: isDark,
+    colors: {
+      ...DefaultTheme.colors,
+      background: colors.background,
+      card: colors.surface,
+      text: colors.textPrimary,
+      border: colors.border,
+      primary: colors.primary,
+    },
+  };
+  return (
+    <>
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
+      <NavigationContainer
+        ref={navigationRef}
+        theme={navTheme}
+        onReady={() => flushPendingPushChat()}
+      >
+        {children}
+      </NavigationContainer>
+    </>
+  );
+}
 
 function Router() {
   const { booting, user } = useSession();
+  const e2e = useE2e();
+  const { colors } = useTheme();
 
   useEffect(() => {
     if (!booting && user) {
@@ -80,10 +115,10 @@ function Router() {
     }
   }, [booting, user]);
 
-  if (booting) {
+  if (booting || (user && e2e.status === 'loading')) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background, gap: 16 }}>
-        <BrandMark size={72} />
+        <BrandMark size={88} stacked />
         <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
@@ -91,7 +126,11 @@ function Router() {
 
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
-      {user ? (
+      {user && e2e.status === 'setup' ? (
+        <Stack.Screen name="Login" component={SetupE2eScreen} />
+      ) : user && e2e.status === 'restore' ? (
+        <Stack.Screen name="Login" component={RestoreE2eScreen} />
+      ) : user ? (
         <>
           <Stack.Screen name="Home">
             {({ navigation }) => (
@@ -104,6 +143,8 @@ function Router() {
                 }
                 onOpenDevices={() => navigation.navigate('Devices')}
                 onOpenBlocked={() => navigation.navigate('Blocked')}
+                onOpenSecurity={() => navigation.navigate('Security')}
+                onOpenPrivacy={() => navigation.navigate('Privacy')}
               />
             )}
           </Stack.Screen>
@@ -112,6 +153,7 @@ function Router() {
               <ChatScreen
                 conversationId={route.params.conversationId}
                 otherUsername={route.params.otherUsername}
+                focusMessageId={route.params.messageId}
                 onBack={() => navigation.goBack()}
               />
             )}
@@ -122,11 +164,19 @@ function Router() {
           <Stack.Screen name="Blocked">
             {({ navigation }) => <BlockedUsersScreen onBack={() => navigation.goBack()} />}
           </Stack.Screen>
+          <Stack.Screen name="Security">
+            {({ navigation }) => <SecurityScreen onBack={() => navigation.goBack()} />}
+          </Stack.Screen>
+          <Stack.Screen name="Privacy">
+            {({ navigation }) => <PrivacyScreen onBack={() => navigation.goBack()} />}
+          </Stack.Screen>
         </>
       ) : (
         <>
           <Stack.Screen name="Login" component={LoginScreen} />
           <Stack.Screen name="Signup" component={SignupScreen} />
+          <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+          <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
           <Stack.Screen name="VerificationPending" component={VerificationPendingScreen} />
           <Stack.Screen name="DeviceApproval" component={DeviceApprovalScreen} />
           <Stack.Screen name="LoginOtp" component={LoginOtpScreen} />
@@ -148,22 +198,21 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
-      <ToastProvider>
-        <SessionProvider>
-          <ChatProvider>
-            <P2pProvider>
-              <NavigationContainer
-                ref={navigationRef}
-                theme={navTheme}
-                onReady={() => flushPendingPushChat()}
-              >
-                <Router />
-              </NavigationContainer>
-            </P2pProvider>
-          </ChatProvider>
-        </SessionProvider>
-      </ToastProvider>
+      <ThemeProvider>
+        <ToastProvider>
+          <SessionProvider>
+            <E2eProvider>
+            <ChatProvider>
+              <P2pProvider>
+                <ThemedNavigation>
+                  <Router />
+                </ThemedNavigation>
+              </P2pProvider>
+            </ChatProvider>
+            </E2eProvider>
+          </SessionProvider>
+        </ToastProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

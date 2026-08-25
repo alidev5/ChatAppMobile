@@ -3,7 +3,7 @@ import { api } from '../api/endpoints';
 import { emitFcmToken } from '../socket';
 import { getStableHardwareId } from '../storage';
 
-export type OpenChat = { conversationId: string; otherUsername: string };
+export type OpenChat = { conversationId: string; otherUsername: string; messageId?: string };
 type RemoteMsg = {
   notification?: { title?: string; body?: string };
   data?: Record<string, string>;
@@ -12,6 +12,7 @@ type RemoteMsg = {
 let onOpenChat: ((chat: OpenChat) => void) | null = null;
 let listenersAttached = false;
 let activeConversationId: string | null = null;
+let foregroundSurface: 'chats' | 'chat' | 'other' = 'chats';
 let lastUploadedToken: string | null = null;
 let registerInFlight = false;
 let attempts = 0;
@@ -27,15 +28,33 @@ function openChat(chat: OpenChat) {
   onOpenChat?.({
     conversationId,
     otherUsername: displayName(chat.otherUsername),
+    messageId: chat.messageId ? String(chat.messageId) : undefined,
   });
+}
+
+export async function takePrefetchedMessages(): Promise<Record<string, unknown>[]> {
+  try {
+    const raw = await localPush?.takePrefetchedMessages?.();
+    if (!raw) return [];
+    const list = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Array.isArray(list) ? list.filter(m => m && m.id && m.conversationId) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function consumeLaunchChat() {
   const sub = DeviceEventEmitter.addListener('openChatFromNotification', (chat: OpenChat) => {
     if (chat?.conversationId) openChat(chat);
   });
+  const app = AppState.addEventListener('change', state => {
+    if (state === 'active') flushLaunchChat();
+  });
   flushLaunchChat();
-  return () => sub.remove();
+  return () => {
+    sub.remove();
+    app.remove();
+  };
 }
 
 export function flushLaunchChat() {
@@ -58,14 +77,17 @@ type LocalPushNative = {
   cancelAll?: () => void;
   getLaunchChat?: () => Promise<OpenChat | null>;
   getFcmToken?: () => Promise<string>;
+  prefetchNow?: (messageId: string) => void;
+  stashPrefetchedJson?: (body: string) => void;
+  takePrefetchedMessages?: () => Promise<string>;
 };
 
 const localPush = NativeModules.LocalPush as LocalPushNative | undefined;
 
 function displayName(raw?: string | null): string {
-  const s = String(raw || '').trim();
-  if (s.startsWith('@')) return s.slice(1) || 'Someone';
-  return s || 'Someone';
+  const s = String(raw || '').trim().replace(/^@/, '');
+  if (!s || s.toLowerCase() === 'chat') return 'Someone';
+  return s;
 }
 
 function previewFromMessage(msg: {
@@ -85,8 +107,19 @@ export function setActiveConversationForPush(conversationId: string | null) {
   if (conversationId) localPush?.cancel?.(conversationId);
 }
 
+export function setForegroundSurface(surface: 'chats' | 'chat' | 'other') {
+  foregroundSurface = surface;
+}
+
 export function clearAllNotifications() {
   localPush?.cancelAll?.();
+}
+
+function shouldShowTray(conversationId: string): boolean {
+  if (AppState.currentState !== 'active') return true;
+  if (activeConversationId && conversationId === activeConversationId) return false;
+  if (foregroundSurface === 'chats') return false;
+  return true;
 }
 
 export function notifyIncomingMessage(msg: {
@@ -99,8 +132,10 @@ export function notifyIncomingMessage(msg: {
 }) {
   const conversationId = String(msg.conversationId || '');
   if (!conversationId) return;
-  if (activeConversationId && conversationId === activeConversationId) return;
-  if (AppState.currentState === 'active') return;
+  // Background notifications come from FCM. Local tray is only for when the
+  // app is open but this chat is not on screen.
+  if (AppState.currentState !== 'active') return;
+  if (!shouldShowTray(conversationId)) return;
   const name = displayName(msg.otherUsername);
   showTray(name, previewFromMessage(msg), conversationId, name, String(msg.id || ''));
 }
@@ -141,12 +176,10 @@ function report(stage: string, error?: unknown) {
 
 function showLocalPush(remote: RemoteMsg) {
   const conversationId = remote?.data?.conversationId || '';
-  if (conversationId && activeConversationId && conversationId === activeConversationId) {
-    localPush?.cancel?.(conversationId);
-    return;
-  }
-  if (AppState.currentState === 'active') {
-    if (conversationId) localPush?.cancel?.(conversationId);
+  if (conversationId && !shouldShowTray(conversationId)) {
+    if (activeConversationId && conversationId === activeConversationId) {
+      localPush?.cancel?.(conversationId);
+    }
     return;
   }
   const name = displayName(remote?.data?.otherUsername || remote?.notification?.title);
@@ -221,8 +254,9 @@ function attachListeners() {
     });
     messaging().onNotificationOpenedApp((remote: RemoteMsg) => {
       const conversationId = remote?.data?.conversationId;
-      const otherUsername = displayName(remote?.data?.otherUsername || 'Chat');
-      if (conversationId) openChat({ conversationId, otherUsername });
+      const otherUsername = displayName(remote?.data?.otherUsername || 'Someone');
+      const messageId = remote?.data?.messageId;
+      if (conversationId) openChat({ conversationId, otherUsername, messageId });
     });
     messaging()
       .getInitialNotification()
@@ -230,7 +264,8 @@ function attachListeners() {
         if (initial?.data?.conversationId) {
           openChat({
             conversationId: String(initial.data.conversationId),
-            otherUsername: displayName(initial.data.otherUsername || 'Chat'),
+            otherUsername: displayName(initial.data.otherUsername || 'Someone'),
+            messageId: initial.data.messageId,
           });
         }
       })

@@ -30,6 +30,13 @@ export type FriendRequestsResponse = {
   outgoing: { id: string; toUsername: string; createdAt: string }[];
 };
 
+export type E2eWire = {
+  v: 1;
+  senderPublicKey: string;
+  forSender: { n: string; b: string };
+  forRecipient: { n: string; b: string };
+};
+
 export type ConversationSummary = {
   id: string;
   otherUsername: string | null;
@@ -40,16 +47,25 @@ export type ConversationSummary = {
     id?: string;
     type?: MessageType;
     content: string | null;
+    e2e?: E2eWire | null;
     mediaUrl?: string | null;
     mediaName?: string | null;
     senderId: string;
     createdAt: string;
     status?: MessageStatus;
   } | null;
+  otherE2ePublicKey?: string | null;
 };
 
 export type MessageType = 'text' | 'image' | 'file' | 'video';
 export type MessageStatus = 'sent' | 'delivered' | 'seen';
+
+export type ReplyTo = {
+  messageId?: string | null;
+  senderUsername: string;
+  type: MessageType;
+  preview: string;
+};
 
 export type ChatMessage = {
   id: string;
@@ -57,6 +73,7 @@ export type ChatMessage = {
   senderId: string;
   type: MessageType;
   content: string | null;
+  e2e?: E2eWire | null;
   mediaUrl: string | null;
   mediaName: string | null;
   mediaMimeType: string | null;
@@ -66,6 +83,7 @@ export type ChatMessage = {
   editedAt?: string | null;
   deletedAt?: string | null;
   canDeleteForEveryone?: boolean;
+  replyTo?: ReplyTo | null;
 };
 
 export type DeleteMessageScope = 'me' | 'everyone';
@@ -78,6 +96,13 @@ export type PresenceResponse = {
   userId?: string;
   online: boolean;
   lastSeenAt: string | null;
+};
+
+export type PrivacySettings = {
+  hideLastSeen: boolean;
+  hideOnline: boolean;
+  hideReadReceipts: boolean;
+  hidePresence?: boolean;
 };
 
 export type MediaUploadResponse = {
@@ -104,10 +129,13 @@ export type SendMessagePayload = {
   conversationId: string;
   type: MessageType;
   content?: string | null;
+  contentE2e?: E2eWire | null;
   mediaUrl?: string | null;
   mediaName?: string | null;
   mediaMimeType?: string | null;
   clientMsgId: string;
+  replyTo?: ReplyTo | null;
+  notifyPreview?: string | null;
 };
 
 export type BlockedUser = {
@@ -141,9 +169,15 @@ async function publicPost<T>(path: string, body: unknown): Promise<T> {
     const err = new Error((json && json.error) || `Request failed (${res.status})`) as Error & {
       status?: number;
       retryAfter?: number;
+      attemptsLeft?: number;
+      maxAttempts?: number;
+      locked?: boolean;
     };
     err.status = res.status;
     if (json && typeof json.retryAfter === 'number') err.retryAfter = json.retryAfter;
+    if (json && typeof json.attemptsLeft === 'number') err.attemptsLeft = json.attemptsLeft;
+    if (json && typeof json.maxAttempts === 'number') err.maxAttempts = json.maxAttempts;
+    if (json && json.locked) err.locked = true;
     throw err;
   }
   return json as T;
@@ -183,6 +217,22 @@ export const api = {
       email,
     }),
 
+  forgotPassword: (email: string) =>
+    publicPost<{ message: string; emailMasked?: string; cooldownSeconds?: number }>(
+      '/auth/forgot-password',
+      { email }
+    ),
+
+  verifyResetOtp: (email: string, otp: string) =>
+    publicPost<{ ok: boolean }>('/auth/verify-reset-otp', { email, otp }),
+
+  resetPassword: (email: string, otp: string, newPassword: string) =>
+    publicPost<{ ok: boolean; message: string }>('/auth/reset-password', {
+      email,
+      otp,
+      newPassword,
+    }),
+
   logout: (refreshToken: string) => publicPost<{ ok: boolean }>('/auth/logout', { refreshToken }),
 
   checkUsername: async (u: string): Promise<{ available: boolean }> => {
@@ -201,6 +251,11 @@ export const api = {
   getPresence: (username: string) =>
     request<PresenceResponse>('GET', `/users/presence/${encodeURIComponent(username)}`),
 
+  getPrivacy: () => request<PrivacySettings>('GET', '/users/me/privacy'),
+
+  updatePrivacy: (body: Partial<PrivacySettings>) =>
+    request<PrivacySettings>('PATCH', '/users/me/privacy', body),
+
   sendFriendRequest: (toUsername: string) =>
     request<{ id: string }>('POST', '/friend-requests', { toUsername }),
 
@@ -211,6 +266,9 @@ export const api = {
 
   rejectFriendRequest: (id: string) =>
     request<{ ok: boolean }>('POST', `/friend-requests/${id}/reject`),
+
+  cancelFriendRequest: (id: string) =>
+    request<{ ok: boolean }>('DELETE', `/friend-requests/${id}`),
 
   getFriends: () => request<{ username: string }[]>('GET', '/friends'),
 
@@ -230,15 +288,28 @@ export const api = {
   markDeliveredRest: (messageId: string) =>
     request<ChatMessage>('POST', `/messages/${messageId}/delivered`),
 
+  markInboxDelivered: () =>
+    request<{ ok: boolean; count: number }>('POST', '/messages/inbox-delivered'),
+
   markSeenRest: (body: {
     messageId?: string;
     conversationId?: string;
     messageIds?: string[];
   }) => request<{ messages: ChatMessage[] }>('POST', '/messages/seen', body),
 
-  getMessages: (conversationId: string, opts: { before?: string; limit?: number } = {}) => {
+  markConversationRead: (conversationId: string) =>
+    request<{ ok: boolean; conversationId: string }>(
+      'POST',
+      `/conversations/${encodeURIComponent(conversationId)}/read`
+    ),
+
+  getMessages: (
+    conversationId: string,
+    opts: { before?: string; after?: string; limit?: number } = {}
+  ) => {
     const params = new URLSearchParams();
     if (opts.before) params.set('before', opts.before);
+    if (opts.after) params.set('after', opts.after);
     if (opts.limit) params.set('limit', String(opts.limit));
     const qs = params.toString();
     return request<ChatMessage[]>(
@@ -246,6 +317,9 @@ export const api = {
       `/conversations/${conversationId}/messages${qs ? `?${qs}` : ''}`
     );
   },
+
+  getMessage: (messageId: string) =>
+    request<ChatMessage>('GET', `/messages/${encodeURIComponent(messageId)}`),
 
   uploadMedia: (
     file: {
@@ -281,13 +355,33 @@ export const api = {
 
   listBlocks: () => request<BlockedUser[]>('GET', '/blocks'),
 
+  getMessagingStatus: (username: string) =>
+    request<{
+      username: string;
+      canMessage: boolean;
+      friends: boolean;
+      blockedByMe: boolean;
+      blockedByThem: boolean;
+    }>('GET', `/users/messaging/${encodeURIComponent(username)}`),
+
   unblockUser: (username: string) =>
     request<{ ok: boolean }>('DELETE', `/blocks/${encodeURIComponent(username)}`),
 
   // --- chat: edit/delete/clear/search ---
 
-  editMessage: (messageId: string, content: string) =>
-    request<ChatMessage>('PATCH', `/messages/${messageId}`, { content }),
+  getMyE2e: () => request<{ publicKey: string | null; rotatedAt: string | null }>('GET', '/user/e2e'),
+
+  putMyE2e: (publicKey: string, rotate = false) =>
+    request<{ publicKey: string; rotatedAt: string | null }>('PUT', '/user/e2e', { publicKey, rotate }),
+
+  getUserE2e: (username: string) =>
+    request<{ username: string; publicKey: string | null; rotatedAt: string | null }>(
+      'GET',
+      `/users/${encodeURIComponent(username)}/e2e`
+    ),
+
+  editMessage: (messageId: string, content: string, contentE2e?: E2eWire | null) =>
+    request<ChatMessage>('PATCH', `/messages/${messageId}`, { content, contentE2e }),
 
   deleteMessage: (messageId: string, scope: DeleteMessageScope = 'me') =>
     request<DeleteMessageResponse>('DELETE', `/messages/${messageId}?scope=${scope}`),
@@ -297,6 +391,12 @@ export const api = {
 
   clearConversation: (conversationId: string) =>
     request<{ ok: boolean; clearedAt: string }>('POST', `/conversations/${conversationId}/clear`),
+
+  hideConversation: (conversationId: string) =>
+    request<{ ok: boolean; hiddenAt: string }>('POST', `/conversations/${conversationId}/hide`),
+
+  openConversationWith: (username: string) =>
+    request<ConversationSummary>('POST', `/conversations/with/${encodeURIComponent(username)}`),
 
   searchMessages: (conversationId: string, q: string) =>
     request<ChatMessage[]>(

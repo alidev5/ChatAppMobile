@@ -3,16 +3,109 @@ import {
   ActivityIndicator,
   Animated,
   Pressable,
-  StyleSheet,
   Text,
   TextInput,
   TextInputProps,
   View,
   ViewStyle,
 } from 'react-native';
-import { colors, radius, spacing, typography, avatarColor, shadow } from '../theme';
+import { radius, spacing, avatarColor, makeTypography, makeShadow, type ColorTokens } from '../theme';
+import { useColors, useTheme, useThemedStyles } from '../ThemeContext';
 
-// ---------- Button ----------
+function makeStyles(c: ColorTokens) {
+  const typography = makeTypography(c);
+  const shadow = makeShadow(c.background === '#0B141A');
+  return {
+    button: {
+      height: 52,
+      borderRadius: radius.full,
+      alignItems: 'center' as const,
+      justifyContent: 'center' as const,
+      paddingHorizontal: spacing.xl,
+      borderWidth: 0,
+    },
+    buttonSmall: {
+      height: 36,
+      paddingHorizontal: spacing.md + 2,
+      borderRadius: radius.full,
+    },
+    buttonText: {
+      fontSize: 16,
+      fontWeight: '600' as const,
+      letterSpacing: 0.15,
+    },
+    inputLabelRow: {
+      flexDirection: 'row' as const,
+      alignItems: 'center' as const,
+      justifyContent: 'space-between' as const,
+      marginBottom: spacing.sm - 2,
+    },
+    inputLabel: {
+      ...typography.caption,
+      fontWeight: '600' as const,
+      color: c.textSecondary,
+    },
+    inputWrap: {
+      flexDirection: 'row' as const,
+      alignItems: 'center' as const,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: radius.lg,
+      backgroundColor: c.surface,
+      paddingHorizontal: spacing.lg,
+    },
+    input: {
+      flex: 1,
+      height: 52,
+      fontSize: 15,
+      color: c.textPrimary,
+    },
+    inputWrapDisabled: {
+      backgroundColor: c.background,
+      borderColor: c.border,
+    },
+    inputDisabled: {
+      color: c.textMuted,
+    },
+    inputError: {
+      ...typography.small,
+      color: c.danger,
+      marginTop: spacing.xs + 2,
+    },
+    inputHint: {
+      ...typography.small,
+      marginTop: spacing.xs + 2,
+    },
+    empty: {
+      alignItems: 'center' as const,
+      paddingVertical: spacing.xxl * 2,
+      paddingHorizontal: spacing.xl,
+    },
+    emptyIconWrap: {
+      width: 76,
+      height: 76,
+      borderRadius: 38,
+      backgroundColor: c.primarySoft,
+      alignItems: 'center' as const,
+      justifyContent: 'center' as const,
+      marginBottom: spacing.lg,
+    },
+    emptyTitle: {
+      ...typography.subheading,
+      marginBottom: spacing.xs,
+    },
+    emptySubtitle: {
+      ...typography.caption,
+      textAlign: 'center' as const,
+      lineHeight: 19,
+    },
+    card: {
+      backgroundColor: c.surface,
+      borderRadius: radius.lg,
+      ...shadow.card,
+    },
+  };
+}
 
 type ButtonProps = {
   title: string;
@@ -33,6 +126,8 @@ export function Button({
   small,
   style,
 }: ButtonProps) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const scale = useRef(new Animated.Value(1)).current;
   const isDisabled = disabled || loading;
 
@@ -57,6 +152,7 @@ export function Button({
           styles.button,
           small && styles.buttonSmall,
           { backgroundColor: palette.bg, borderColor: palette.border },
+          variant === 'ghost' ? { borderWidth: 1 } : { borderWidth: 0 },
           isDisabled && { opacity: 0.55 },
         ]}>
         {loading ? (
@@ -76,30 +172,51 @@ export function Button({
   );
 }
 
-// ---------- Input ----------
-
 type InputProps = TextInputProps & {
   label?: string;
+  labelRight?: React.ReactNode;
   error?: string | null;
   hint?: string | null;
   hintColor?: string;
   rightElement?: React.ReactNode;
 };
 
-export function Input({ label, error, hint, hintColor, rightElement, style, ...props }: InputProps) {
+export function Input({
+  label,
+  labelRight,
+  error,
+  hint,
+  hintColor,
+  rightElement,
+  style,
+  ...props
+}: InputProps) {
+  const colors = useColors();
+  const { isDark } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [focused, setFocused] = React.useState(false);
+  const disabled = props.editable === false;
   return (
     <View style={{ marginBottom: spacing.lg }}>
-      {label ? <Text style={styles.inputLabel}>{label}</Text> : null}
+      {label || labelRight ? (
+        <View style={styles.inputLabelRow}>
+          {label ? <Text style={styles.inputLabel}>{label}</Text> : <View />}
+          {labelRight}
+        </View>
+      ) : null}
       <View
         style={[
           styles.inputWrap,
-          focused && { borderColor: colors.primary, backgroundColor: colors.surface },
-          !!error && { borderColor: colors.danger },
+          focused && !disabled && !error && { borderColor: colors.primary, backgroundColor: colors.surface },
+          !!error && !disabled && { borderColor: colors.danger },
+          !error && !!hint && hintColor === colors.success && { borderColor: colors.success },
+          disabled && styles.inputWrapDisabled,
         ]}>
         <TextInput
           {...props}
-          style={[styles.input, style]}
+          editable={!disabled}
+          keyboardAppearance={isDark ? 'dark' : 'default'}
+          style={[styles.input, disabled && styles.inputDisabled, style]}
           placeholderTextColor={colors.textMuted}
           onFocus={e => {
             setFocused(true);
@@ -120,8 +237,6 @@ export function Input({ label, error, hint, hintColor, rightElement, style, ...p
     </View>
   );
 }
-
-// ---------- Avatar ----------
 
 export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
   const initials = name
@@ -146,8 +261,6 @@ export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
   );
 }
 
-// ---------- Empty state ----------
-
 export function EmptyState({
   icon,
   title,
@@ -157,6 +270,7 @@ export function EmptyState({
   title: string;
   subtitle?: string;
 }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.empty}>
       <View style={styles.emptyIconWrap}>{icon}</View>
@@ -166,89 +280,7 @@ export function EmptyState({
   );
 }
 
-// ---------- Card ----------
-
 export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
+  const styles = useThemedStyles(makeStyles);
   return <View style={[styles.card, style]}>{children}</View>;
 }
-
-const styles = StyleSheet.create({
-  button: {
-    height: 52,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  buttonSmall: {
-    height: 38,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.sm + 2,
-  },
-  buttonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    letterSpacing: 0.2,
-  },
-  inputLabel: {
-    ...typography.caption,
-    fontWeight: '600',
-    color: colors.textSecondary,
-    marginBottom: spacing.sm - 2,
-  },
-  inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing.lg - 2,
-  },
-  input: {
-    flex: 1,
-    height: 52,
-    fontSize: 15,
-    color: colors.textPrimary,
-  },
-  inputError: {
-    ...typography.small,
-    color: colors.danger,
-    marginTop: spacing.xs + 2,
-  },
-  inputHint: {
-    ...typography.small,
-    marginTop: spacing.xs + 2,
-  },
-  empty: {
-    alignItems: 'center',
-    paddingVertical: spacing.xxl * 2,
-    paddingHorizontal: spacing.xl,
-  },
-  emptyIconWrap: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.lg,
-  },
-  emptyTitle: {
-    ...typography.subheading,
-    marginBottom: spacing.xs,
-  },
-  emptySubtitle: {
-    ...typography.caption,
-    textAlign: 'center',
-    lineHeight: 19,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    ...shadow.card,
-  },
-});

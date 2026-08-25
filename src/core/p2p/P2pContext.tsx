@@ -10,12 +10,14 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSession } from '../state/SessionContext';
 import { useChat } from '../state/ChatContext';
 import { api } from '../api/endpoints';
-import { isSocketConnected, onP2pSignal } from '../socket';
+import { onP2pSignal, waitUntilSocketConnected } from '../socket';
 import { useToast } from '../../components/Toast';
-import { colors, radius, spacing } from '../../theme';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { radius, spacing, type ColorTokens, makeTypography } from '../../theme';
+import { useThemedStyles } from '../../ThemeContext';
 import {
   acceptIncoming as acceptIncomingEngine,
+  cancelP2pTransfer,
+  getIncoming,
   handleP2pSignal,
   rejectIncoming as rejectIncomingEngine,
   setP2pHandlers,
@@ -28,6 +30,7 @@ import { formatBytes } from './types';
 type P2pContextValue = {
   incoming: P2pIncoming | null;
   progress: P2pProgress | null;
+  cancelTransfer: (transferId?: string) => void;
   sendDirect: (opts: {
     conversationId: string;
     localUri: string;
@@ -40,8 +43,9 @@ type P2pContextValue = {
 const P2pContext = createContext<P2pContextValue | null>(null);
 
 export function P2pProvider({ children }: { children: React.ReactNode }) {
+  const styles = useThemedStyles(makeStyles);
   const { user } = useSession();
-  const { conversations, recordP2pFile, applyTransferProgress, beginP2pReceive } = useChat();
+  const { conversations, recordP2pFile, applyTransferProgress, beginP2pReceive, failActiveP2p } = useChat();
   const { showToast } = useToast();
   const [incoming, setIncoming] = useState<P2pIncoming | null>(null);
   const [progress, setProgress] = useState<P2pProgress | null>(null);
@@ -64,7 +68,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       onComplete: info => {
         setProgress(null);
         void recordP2pFile(info).catch(() => {
-          showToast('Saved locally', 'Could not post the chat bubble', 'danger');
+          showToast('Saved on this phone', 'Chat bubble could not update', 'danger');
         });
         showToast(
           info.direction === 'send' ? 'Sent directly' : 'Saved to your phone',
@@ -74,7 +78,21 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       },
       onError: message => {
         setProgress(null);
-        showToast('Direct transfer failed', message, 'danger');
+        setIncoming(null);
+        failActiveP2p(message);
+        if (!/cancel/i.test(message)) {
+          showToast('Direct transfer failed', message, 'danger');
+        }
+      },
+      onDecline: () => {
+        setProgress(null);
+        setIncoming(null);
+        failActiveP2p('They declined');
+      },
+      onCancelled: () => {
+        setProgress(null);
+        setIncoming(null);
+        failActiveP2p('Cancelled');
       },
     });
 
@@ -91,7 +109,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       unsub();
       setP2pHandlers(null);
     };
-  }, [user, recordP2pFile, showToast, applyTransferProgress]);
+  }, [user, recordP2pFile, showToast, applyTransferProgress, failActiveP2p]);
 
   const sendDirect = useCallback(
     async (opts: {
@@ -101,46 +119,30 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       mime: string;
       size: number;
     }) => {
-      if (!isSocketConnected()) {
-        throw new Error('Direct send needs a live connection. Stay in the app and try again.');
+      const live = await waitUntilSocketConnected();
+      if (!live) {
+        throw new Error('Could not reach them. Stay in the app and try again.');
       }
       await startP2pSend(opts);
     },
     []
   );
 
+  const cancelTransfer = useCallback((transferId?: string) => {
+    cancelP2pTransfer(transferId);
+  }, []);
+
   const incomingName =
     conversations.find(c => c.id === incoming?.conversationId)?.otherUsername || 'Someone';
-  const insets = useSafeAreaInsets();
-  const pct =
-    progress && progress.total > 0
-      ? Math.min(100, Math.round((progress.sent / progress.total) * 100))
-      : 0;
 
   const value = useMemo(
-    () => ({ incoming, progress, sendDirect }),
-    [incoming, progress, sendDirect]
+    () => ({ incoming, progress, sendDirect, cancelTransfer }),
+    [incoming, progress, sendDirect, cancelTransfer]
   );
 
   return (
     <P2pContext.Provider value={value}>
       {children}
-      {progress ? (
-        <View pointerEvents="none" style={[styles.progressHost, { bottom: insets.bottom + 12 }]}>
-          <View style={styles.progressCard}>
-            <Text style={styles.progressTitle} numberOfLines={1}>
-              {progress.direction === 'send' ? 'Sending directly' : 'Receiving'} · {progress.fileName}
-            </Text>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${pct}%` }]} />
-            </View>
-            <Text style={styles.progressMeta}>
-              {formatBytes(progress.sent)}
-              {progress.total ? ` / ${formatBytes(progress.total)}` : ''} · {pct}%
-            </Text>
-          </View>
-        </View>
-      ) : null}
       <Modal
         visible={!!incoming}
         transparent
@@ -156,15 +158,20 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
             <Text style={styles.hint}>Both of you must stay in the app until it finishes.</Text>
             <View style={styles.row}>
               <Pressable
-                onPress={rejectIncomingEngine}
+                onPress={() => {
+                  const req = getIncoming();
+                  if (req) cancelP2pTransfer(req.transferId);
+                }}
                 style={({ pressed }) => [styles.btn, styles.btnGhost, pressed && { opacity: 0.7 }]}>
-                <Text style={styles.btnGhostText}>Decline</Text>
+                <Text style={styles.btnGhostText}>Cancel</Text>
               </Pressable>
               <Pressable
                 onPress={() => {
                   const req = incoming;
-                  void acceptIncomingEngine();
-                  if (req) beginP2pReceive(req);
+                  void (async () => {
+                    await acceptIncomingEngine();
+                    if (req) beginP2pReceive(req);
+                  })();
                 }}
                 style={({ pressed }) => [styles.btn, styles.btnPrimary, pressed && { opacity: 0.85 }]}>
                 <Text style={styles.btnPrimaryText}>Accept</Text>
@@ -183,7 +190,9 @@ export function useP2p(): P2pContextValue {
   return ctx;
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.45)',
@@ -191,25 +200,25 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
   },
   card: {
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: radius.xl,
     padding: spacing.xl,
   },
   title: {
     fontSize: 18,
     fontWeight: '700',
-    color: colors.textPrimary,
+    color: c.textPrimary,
     marginBottom: spacing.sm,
   },
   body: {
     fontSize: 15,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     lineHeight: 22,
   },
   hint: {
     marginTop: spacing.sm,
     fontSize: 13,
-    color: colors.textMuted,
+    color: c.textMuted,
   },
   row: {
     flexDirection: 'row',
@@ -223,14 +232,14 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   btnGhost: {
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   btnGhostText: {
     fontWeight: '600',
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   btnPrimary: {
-    backgroundColor: colors.primary,
+    backgroundColor: c.primary,
   },
   btnPrimaryText: {
     fontWeight: '700',
@@ -242,31 +251,50 @@ const styles = StyleSheet.create({
     right: spacing.lg,
   },
   progressCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: radius.lg,
     padding: spacing.md,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderColor: c.border,
   },
   progressTitle: {
     fontSize: 13,
     fontWeight: '600',
-    color: colors.textPrimary,
+    color: c.textPrimary,
     marginBottom: spacing.sm,
   },
   progressTrack: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: c.primarySoft,
     overflow: 'hidden',
   },
   progressFill: {
     height: 6,
-    backgroundColor: colors.primary,
+    backgroundColor: c.primary,
+  },
+  progressRow: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   progressMeta: {
-    marginTop: 6,
+    flex: 1,
     fontSize: 12,
-    color: colors.textMuted,
+    color: c.textMuted,
+  },
+  cancelBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: radius.md,
+    backgroundColor: c.background,
+  },
+  cancelText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: c.textSecondary,
   },
 });
+}

@@ -18,15 +18,13 @@ import {
   exists,
 } from '@dr.pogodin/react-native-fs';
 import type { LocalMessage } from '../../core/state/ChatContext';
-import { saveMediaToPhone, isSavedToPhone } from '../../core/media/saveToDevice';
+import { saveMediaToPhone, isSavedToPhone, displayMediaUri } from '../../core/media/saveToDevice';
 import { useToast } from '../../components/Toast';
-import { colors, spacing } from '../../theme';
+import { spacing, type ColorTokens, makeTypography } from '../../theme';
+import { useColors, useThemedStyles } from '../../ThemeContext';
 
 function mediaUri(message: LocalMessage): string | null {
-  if (message.localUri) return message.localUri;
-  const url = message.mediaUrl;
-  if (url && !url.startsWith('p2p:')) return url;
-  return null;
+  return displayMediaUri(message);
 }
 
 function toFsPath(uri: string): string {
@@ -56,6 +54,9 @@ export async function openDocument(message: LocalMessage): Promise<void> {
   const uri = mediaUri(message);
   if (!uri) throw new Error('File is not on this phone');
 
+  if (message.fileKey && isRemoteHttp(uri)) {
+    throw new Error('File is not on this phone');
+  }
   let path = uri;
   if (isRemoteHttp(uri)) {
     const dest = `${CachesDirectoryPath}/chapp-open-${message.id || Date.now()}-${safeName(
@@ -75,6 +76,7 @@ export async function openDocument(message: LocalMessage): Promise<void> {
   await FileViewer.open(path, {
     displayName: message.mediaName || 'File',
     showOpenWithDialog: true,
+    type: message.mediaMimeType || undefined,
   });
 }
 
@@ -85,6 +87,8 @@ export function MediaViewer({
   message: LocalMessage | null;
   onClose: () => void;
 }) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const { showToast } = useToast();
   const [videoError, setVideoError] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -176,6 +180,8 @@ export function MediaViewer({
 }
 
 export function OpeningOverlay({ visible }: { visible: boolean }) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   if (!visible) return null;
   return (
     <View pointerEvents="auto" style={styles.openingHost}>
@@ -187,7 +193,9 @@ export function OpeningOverlay({ visible }: { visible: boolean }) {
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#000',
@@ -259,7 +267,7 @@ const styles = StyleSheet.create({
     zIndex: 50,
   },
   openingCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: 14,
     paddingHorizontal: 22,
     paddingVertical: 18,
@@ -268,7 +276,8 @@ const styles = StyleSheet.create({
     minWidth: 140,
   },
   openingText: {
-    color: colors.textPrimary,
+    color: c.textPrimary,
     fontWeight: '600',
   },
 });
+}

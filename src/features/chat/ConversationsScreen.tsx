@@ -4,10 +4,14 @@ import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { api } from '../../core/api/endpoints';
 import { isSocketConnected, onPresence } from '../../core/socket';
-import { listTickColor, statusTicks } from '../../core/chat/ticks';
+import { useHideOnline } from '../../core/privacy';
+import { ReceiptTicks } from '../../core/chat/ticks';
 import { Avatar, EmptyState } from '../../components/ui';
-import { ChatIcon } from '../../components/icons';
-import { colors, radius, spacing, typography } from '../../theme';
+import { CheckCircle } from '../../components/CheckCircle';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ChatIcon, CloseIcon, TrashIcon } from '../../components/icons';
+import { spacing, makeTypography, type ColorTokens } from '../../theme';
+import { useColors, useThemedStyles } from '../../ThemeContext';
 import type { ConversationSummary } from '../../core/api/endpoints';
 
 function formatTime(iso: string | null): string {
@@ -27,11 +31,13 @@ function formatTime(iso: string | null): string {
 function previewText(item: ConversationSummary, myId: string | undefined): string {
   const lm = item.lastMessage;
   if (!lm) return 'Say hello!';
-  const prefix = String(lm.senderId) === String(myId) ? '' : '';
-  if (lm.type === 'image') return `${prefix}${lm.mediaName || 'Photo'}`;
-  if (lm.type === 'video') return `${prefix}${lm.mediaName || 'Video'}`;
-  if (lm.type === 'file') return `${prefix}${lm.mediaName || 'File'}`;
-  return `${prefix}${lm.content || ''}`;
+  let body = '';
+  if (lm.type === 'image') body = lm.mediaName || 'Photo';
+  else if (lm.type === 'video') body = lm.mediaName || 'Video';
+  else if (lm.type === 'file') body = lm.mediaName || 'File';
+  else body = lm.content || '';
+  const mine = !!(myId && String(lm.senderId) === String(myId));
+  return mine ? `You: ${body}` : body;
 }
 
 export function ConversationsScreen({
@@ -39,14 +45,17 @@ export function ConversationsScreen({
 }: {
   onOpenConversation: (conversation: ConversationSummary) => void;
 }) {
-  const { conversations, refreshConversations } = useChat();
+  const { conversations, refreshConversations, deleteConversations } = useChat();
   const { user } = useSession();
+  const hideOnline = useHideOnline();
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const [refreshing, setRefreshing] = useState(false);
   const [onlineByUser, setOnlineByUser] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    refreshConversations().catch(() => {});
-  }, [refreshConversations]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const selecting = selectedIds.length > 0;
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -57,14 +66,20 @@ export function ConversationsScreen({
     return () => clearInterval(interval);
   }, [refreshConversations]);
 
+  const presenceNames = conversations
+    .map(c => c.otherUsername)
+    .filter((n): n is string => !!n)
+    .slice(0, 20);
+
   useEffect(() => {
     let cancelled = false;
-    const names = conversations
-      .map(c => c.otherUsername)
-      .filter((n): n is string => !!n)
-      .slice(0, 20);
+    const names = presenceNames;
 
     const pollPresence = async () => {
+      if (hideOnline) {
+        if (!cancelled) setOnlineByUser({});
+        return;
+      }
       if (names.length === 0) return;
       const entries = await Promise.all(
         names.map(async username => {
@@ -81,17 +96,19 @@ export function ConversationsScreen({
 
     pollPresence().catch(() => {});
     const interval = setInterval(() => {
+      if (isSocketConnected()) return;
       pollPresence().catch(() => {});
     }, 30000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [conversations]);
+  }, [hideOnline, presenceNames.join('|')]);
 
   useEffect(() => {
     return onPresence(
       data => {
+        if (hideOnline) return;
         setOnlineByUser(prev => {
           const conv = conversations.find(c => String(c.otherUserId) === String(data.userId));
           if (!conv?.otherUsername) return prev;
@@ -106,7 +123,7 @@ export function ConversationsScreen({
         });
       }
     );
-  }, [conversations]);
+  }, [conversations, hideOnline]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -117,95 +134,176 @@ export function ConversationsScreen({
     }
   }, [refreshConversations]);
 
+  const toggleSelect = (id: string) => {
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const onDelete = async () => {
+    setDeleting(true);
+    try {
+      await deleteConversations(selectedIds);
+      setSelectedIds([]);
+      setConfirmDelete(false);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
-    <FlatList
-      style={styles.list}
-      data={conversations}
-      keyExtractor={item => item.id}
-      contentContainerStyle={{ paddingBottom: spacing.xxl, flexGrow: 1 }}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
-      }
-      ListEmptyComponent={
-        <EmptyState
-          icon={<ChatIcon color={colors.primary} size={30} />}
-          title="No conversations yet"
-          subtitle="Accept a friend request or add a friend to start chatting."
-        />
-      }
-      renderItem={({ item }) => {
-        const name = item.otherUsername || '?';
-        const isOnline = !!(item.otherUsername && onlineByUser[item.otherUsername]);
-        const unread = item.unreadCount || 0;
-        const mine = !!(item.lastMessage && String(item.lastMessage.senderId) === String(user?.id));
-        const ticks = mine ? statusTicks(item.lastMessage?.status, false, false) : '';
-        return (
-          <Pressable
-            onPress={() => onOpenConversation(item)}
-            android_ripple={{ color: colors.primarySoftBorder }}
-            style={({ pressed }) => [
-              styles.row,
-              Platform.OS === 'ios' && pressed && styles.rowPressed,
-            ]}>
-            <View style={styles.avatarWrap}>
-              <Avatar name={name} size={50} />
-              {isOnline ? <View style={styles.onlineDot} /> : null}
-            </View>
-            <View style={styles.rowBody}>
-              <View style={styles.rowTop}>
-                <Text
-                  style={[styles.rowName, unread > 0 && styles.rowNameUnread]}
-                  numberOfLines={1}>
-                  {item.otherUsername}
-                </Text>
-                <Text style={[styles.rowTime, unread > 0 && styles.rowTimeUnread]}>
-                  {formatTime(item.lastMessage ? item.lastMessage.createdAt : item.lastMessageAt)}
-                </Text>
-              </View>
-              <View style={styles.rowBottom}>
-                {ticks ? (
-                  <Text style={[styles.ticks, { color: listTickColor(item.lastMessage?.status) }]}>
-                    {ticks}
-                  </Text>
-                ) : null}
-                <Text
-                  style={[styles.rowPreview, unread > 0 && styles.rowPreviewUnread]}
-                  numberOfLines={1}>
-                  {previewText(item, user?.id)}
-                </Text>
-                {unread > 0 ? (
-                  <View style={styles.badge}>
-                    <Text style={styles.badgeText}>{unread > 99 ? '99+' : String(unread)}</Text>
-                  </View>
-                ) : null}
-              </View>
-            </View>
+    <View style={styles.wrap}>
+      {selecting ? (
+        <View style={styles.selectBar}>
+          <Pressable onPress={() => setSelectedIds([])} hitSlop={10} style={styles.selectIconBtn}>
+            <CloseIcon color={colors.textPrimary} size={18} />
           </Pressable>
-        );
-      }}
-    />
+          <Text style={styles.selectCount}>
+            {selectedIds.length} selected
+          </Text>
+          <Pressable onPress={() => setConfirmDelete(true)} hitSlop={10} style={styles.selectIconBtn}>
+            <TrashIcon color={colors.danger} size={20} />
+          </Pressable>
+        </View>
+      ) : null}
+      <FlatList
+        style={styles.list}
+        data={conversations}
+        keyExtractor={item => item.id}
+        contentContainerStyle={{ paddingBottom: spacing.xxl, flexGrow: 1 }}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
+        }
+        ListEmptyComponent={
+          <EmptyState
+            icon={<ChatIcon color={colors.primary} size={30} />}
+            title="No chats yet"
+            subtitle="Add a friend to start a conversation."
+          />
+        }
+        renderItem={({ item }) => {
+          const name = item.otherUsername || '?';
+          const isOnline = !hideOnline && !!(item.otherUsername && onlineByUser[item.otherUsername]);
+          const unread = item.unreadCount || 0;
+          const mine = !!(item.lastMessage && String(item.lastMessage.senderId) === String(user?.id));
+          const showTicks = !selecting && mine;
+          const selected = selectedIds.includes(item.id);
+          return (
+            <Pressable
+              onPress={() => (selecting ? toggleSelect(item.id) : onOpenConversation(item))}
+              onLongPress={() => toggleSelect(item.id)}
+              delayLongPress={350}
+              android_ripple={{ color: colors.primarySoftBorder }}
+              style={({ pressed }) => [
+                styles.row,
+                selected && styles.rowSelected,
+                Platform.OS === 'ios' && pressed && styles.rowPressed,
+              ]}>
+              {selecting ? (
+                <View style={styles.checkWrap}>
+                  <CheckCircle checked={selected} />
+                </View>
+              ) : null}
+              <View style={styles.avatarWrap}>
+                <Avatar name={name} size={48} />
+                {isOnline ? <View style={styles.onlineDot} /> : null}
+              </View>
+              <View style={[styles.rowBody, styles.rowBodyBorder]}>
+                <View style={styles.rowTop}>
+                  <Text
+                    style={[styles.rowName, unread > 0 && styles.rowNameUnread]}
+                    numberOfLines={1}>
+                    {item.otherUsername}
+                  </Text>
+                  <Text style={[styles.rowTime, unread > 0 && styles.rowTimeUnread]}>
+                    {formatTime(item.lastMessage ? item.lastMessage.createdAt : item.lastMessageAt)}
+                  </Text>
+                </View>
+                <View style={styles.rowBottom}>
+                  {showTicks ? (
+                    <ReceiptTicks status={item.lastMessage?.status} size={15} />
+                  ) : null}
+                  <Text
+                    style={[styles.rowPreview, unread > 0 && styles.rowPreviewUnread]}
+                    numberOfLines={1}>
+                    {previewText(item, user?.id)}
+                  </Text>
+                  {unread > 0 && !selecting ? (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{unread > 99 ? '99+' : String(unread)}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              </View>
+            </Pressable>
+          );
+        }}
+      />
+      <ConfirmDialog
+        visible={confirmDelete}
+        title={selectedIds.length > 1 ? `Delete ${selectedIds.length} chats?` : 'Delete this chat?'}
+        body="This removes the chat from your list. They will not be notified. New messages will open it again."
+        onClose={() => setConfirmDelete(false)}
+        layout="stack"
+        confirm={{
+          label: 'Delete',
+          danger: true,
+          loading: deleting,
+          onPress: () => {
+            void onDelete();
+          },
+        }}
+      />
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
+  wrap: {
+    flex: 1,
+    backgroundColor: c.background,
+  },
+  selectBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    backgroundColor: c.primarySoft,
+    gap: spacing.sm,
+  },
+  selectIconBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  selectCount: {
+    flex: 1,
+    fontSize: 17,
+    fontWeight: '700',
+    color: c.textPrimary,
+  },
   list: {
     flex: 1,
-    paddingHorizontal: spacing.lg,
+    backgroundColor: c.background,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    padding: spacing.md,
-    marginTop: spacing.sm,
+    minHeight: 72,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
     gap: spacing.md,
+    backgroundColor: c.surface,
+  },
+  rowSelected: {
+    backgroundColor: c.primarySoft,
   },
   rowPressed: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primarySoftBorder,
+    backgroundColor: c.background,
+  },
+  checkWrap: {
+    marginRight: 2,
   },
   avatarWrap: {
     position: 'relative',
@@ -214,15 +312,21 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 1,
     bottom: 1,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: colors.success,
-    borderWidth: 2,
-    borderColor: colors.surface,
+    width: 13,
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: c.success,
+    borderWidth: 2.5,
+    borderColor: c.surface,
   },
   rowBody: {
     flex: 1,
+    paddingBottom: 2,
+  },
+  rowBodyBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.border,
+    paddingBottom: 12,
   },
   rowTop: {
     flexDirection: 'row',
@@ -231,18 +335,18 @@ const styles = StyleSheet.create({
     marginBottom: 3,
   },
   rowName: {
-    ...typography.subheading,
+    ...typo.subheading,
     flex: 1,
     marginRight: spacing.sm,
   },
   rowNameUnread: {
-    fontWeight: '800',
+    fontWeight: '700',
   },
   rowTime: {
-    ...typography.small,
+    ...typo.small,
   },
   rowTimeUnread: {
-    color: colors.primary,
+    color: c.primary,
     fontWeight: '700',
   },
   rowBottom: {
@@ -256,11 +360,11 @@ const styles = StyleSheet.create({
     marginRight: 2,
   },
   rowPreview: {
-    ...typography.caption,
+    ...typo.caption,
     flex: 1,
   },
   rowPreviewUnread: {
-    color: colors.textPrimary,
+    color: c.textPrimary,
     fontWeight: '600',
   },
   badge: {
@@ -268,13 +372,14 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 10,
     paddingHorizontal: 6,
-    backgroundColor: colors.primary,
+    backgroundColor: c.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   badgeText: {
     color: '#fff',
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
   },
-});
+  });
+}

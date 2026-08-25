@@ -28,9 +28,13 @@ jest.mock('react-native-webrtc', () => ({
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
   CachesDirectoryPath: '/tmp',
+  DocumentDirectoryPath: '/tmp',
   exists: jest.fn(async () => false),
   unlink: jest.fn(async () => {}),
   writeFile: jest.fn(async () => {}),
+  readFile: jest.fn(async () => ''),
+  mkdir: jest.fn(async () => {}),
+  copyFile: jest.fn(async () => {}),
   appendFile: jest.fn(async () => {}),
   downloadFile: jest.fn(() => ({ promise: Promise.resolve({ statusCode: 200 }) })),
 }));

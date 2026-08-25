@@ -1,33 +1,82 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { api, FriendRequestsResponse } from '../../core/api/endpoints';
+import type { ConversationSummary } from '../../core/api/endpoints';
 import { useChat } from '../../core/state/ChatContext';
+import { useSession } from '../../core/state/SessionContext';
+import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
+import { setCachedMessaging } from '../../core/messaging';
 import { Avatar, Button, EmptyState } from '../../components/ui';
-import { PeopleIcon } from '../../components/icons';
-import { colors, radius, spacing, typography } from '../../theme';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ChevronRightIcon, PeopleIcon } from '../../components/icons';
+import { useToast } from '../../components/Toast';
+import { radius, spacing, type ColorTokens, makeTypography } from '../../theme';
+import { useColors, useThemedStyles } from '../../ThemeContext';
 
-export function FriendsScreen() {
-  const { refreshConversations } = useChat();
+type PendingConfirm =
+  | { type: 'unfriend'; username: string }
+  | { type: 'cancel'; id: string; username: string }
+  | { type: 'decline'; id: string; username: string }
+  | null;
+
+export function FriendsScreen({
+  onOpenConversation,
+  onIncomingCountChange,
+}: {
+  onOpenConversation: (conversation: ConversationSummary) => void;
+  onIncomingCountChange?: (count: number) => void;
+}) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
+  const { refreshConversations, openConversationWith } = useChat();
+  const { user } = useSession();
+  const { showToast } = useToast();
   const [requests, setRequests] = useState<FriendRequestsResponse>({ incoming: [], outgoing: [] });
   const [friends, setFriends] = useState<{ username: string }[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [actioning, setActioning] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<PendingConfirm>(null);
 
   const load = useCallback(async () => {
-    const [reqs, frs] = await Promise.all([api.getFriendRequests(), api.getFriends()]);
-    setRequests(reqs);
-    setFriends(frs);
-  }, []);
+    try {
+      const [reqs, frs] = await Promise.all([api.getFriendRequests(), api.getFriends()]);
+      setRequests(reqs);
+      setFriends(frs);
+      onIncomingCountChange?.(reqs.incoming.length);
+      if (user) {
+        const prev = await loadAccountCache(user.id);
+        await saveAccountCache(user.id, {
+          friends: frs,
+          requests: reqs,
+          blocks: prev?.blocks || [],
+        });
+      }
+    } catch {
+      if (!user) return;
+      const cached = await loadAccountCache(user.id);
+      if (cached) {
+        setFriends(prev => (prev.length ? prev : cached.friends));
+        setRequests(prev =>
+          prev.incoming.length || prev.outgoing.length ? prev : cached.requests
+        );
+        onIncomingCountChange?.(cached.requests.incoming.length);
+      }
+    }
+  }, [user, onIncomingCountChange]);
 
   useEffect(() => {
+    if (!user) return;
+    loadAccountCache(user.id)
+      .then(cached => {
+        if (!cached) return;
+        setFriends(prev => (prev.length ? prev : cached.friends));
+        setRequests(prev =>
+          prev.incoming.length || prev.outgoing.length ? prev : cached.requests
+        );
+      })
+      .catch(() => {});
     load().catch(() => {});
-  }, [load]);
+  }, [load, user]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -48,21 +97,43 @@ export function FriendsScreen() {
     }
   };
 
-  const reject = async (id: string) => {
-    setActioning(id);
+  const openFriendChat = async (username: string) => {
+    setActioning(`chat:${username}`);
     try {
-      await api.rejectFriendRequest(id);
-      await load();
+      const conversation = await openConversationWith(username);
+      onOpenConversation(conversation);
+    } catch (err) {
+      showToast(
+        'Could not open chat',
+        err instanceof Error ? err.message : 'Try again in a moment.',
+        'danger'
+      );
     } finally {
       setActioning(null);
     }
   };
 
-  const unfriend = async (username: string) => {
-    setActioning(`unfriend:${username}`);
+  const runConfirm = async () => {
+    if (!confirm) return;
+    setActioning(confirm.type === 'unfriend' ? `unfriend:${confirm.username}` : confirm.id);
     try {
-      await api.unfriend(username);
-      await Promise.all([load(), refreshConversations()]);
+      if (confirm.type === 'unfriend') {
+        await api.unfriend(confirm.username);
+        setCachedMessaging(confirm.username, {
+          canMessage: false,
+          friends: false,
+          blockedByMe: false,
+          blockedByThem: false,
+        });
+        await Promise.all([load(), refreshConversations()]);
+      } else if (confirm.type === 'cancel') {
+        await api.cancelFriendRequest(confirm.id);
+        await load();
+      } else {
+        await api.rejectFriendRequest(confirm.id);
+        await load();
+      }
+      setConfirm(null);
     } finally {
       setActioning(null);
     }
@@ -70,6 +141,27 @@ export function FriendsScreen() {
 
   const hasAnything =
     requests.incoming.length > 0 || requests.outgoing.length > 0 || friends.length > 0;
+
+  const confirmCopy =
+    confirm?.type === 'unfriend'
+      ? {
+          title: `Unfriend ${confirm.username}?`,
+          body: 'You can send a new request later. Your chat history stays on this phone.',
+          label: 'Unfriend',
+        }
+      : confirm?.type === 'cancel'
+        ? {
+            title: `Cancel request to ${confirm.username}?`,
+            body: 'They will no longer see this friend request.',
+            label: 'Cancel request',
+          }
+        : confirm?.type === 'decline'
+          ? {
+              title: `Decline ${confirm.username}?`,
+              body: 'They can send you another request later.',
+              label: 'Decline',
+            }
+          : null;
 
   return (
     <ScrollView
@@ -82,19 +174,19 @@ export function FriendsScreen() {
         <EmptyState
           icon={<PeopleIcon color={colors.primary} size={32} />}
           title="No friends yet"
-          subtitle="Use the Search tab to find people and send them a friend request."
+          subtitle="Use Search to find people and send a request."
         />
       ) : null}
 
       {requests.incoming.length > 0 ? (
         <>
-          <Text style={styles.sectionTitle}>Incoming requests</Text>
+          <Text style={styles.sectionTitle}>Incoming</Text>
           {requests.incoming.map(req => (
             <View key={req.id} style={styles.row}>
-              <Avatar name={req.fromUsername} size={40} />
+              <Avatar name={req.fromUsername} size={52} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowName}>{req.fromUsername}</Text>
-                <Text style={styles.rowSub}>wants to be your friend</Text>
+                <Text style={styles.rowSub}>Wants to connect</Text>
               </View>
               <View style={styles.actions}>
                 <Button
@@ -108,7 +200,13 @@ export function FriendsScreen() {
                   small
                   variant="ghost"
                   disabled={actioning === req.id}
-                  onPress={() => reject(req.id)}
+                  onPress={() =>
+                    setConfirm({
+                      type: 'decline',
+                      id: req.id,
+                      username: req.fromUsername || 'this user',
+                    })
+                  }
                 />
               </View>
             </View>
@@ -118,17 +216,27 @@ export function FriendsScreen() {
 
       {requests.outgoing.length > 0 ? (
         <>
-          <Text style={styles.sectionTitle}>Sent requests</Text>
+          <Text style={styles.sectionTitle}>Sent</Text>
           {requests.outgoing.map(req => (
             <View key={req.id} style={styles.row}>
-              <Avatar name={req.toUsername} size={40} />
+              <Avatar name={req.toUsername} size={52} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowName}>{req.toUsername}</Text>
-                <Text style={styles.rowSub}>waiting for a response</Text>
+                <Text style={styles.rowSub}>Waiting for them</Text>
               </View>
-              <View style={styles.pendingBadge}>
-                <Text style={styles.pendingBadgeText}>Pending</Text>
-              </View>
+              <Button
+                title="Revert"
+                small
+                variant="ghost"
+                loading={actioning === req.id}
+                onPress={() =>
+                  setConfirm({
+                    type: 'cancel',
+                    id: req.id,
+                    username: req.toUsername || 'this user',
+                  })
+                }
+              />
             </View>
           ))}
         </>
@@ -137,79 +245,107 @@ export function FriendsScreen() {
       {friends.length > 0 ? (
         <>
           <Text style={styles.sectionTitle}>
-            Friends <Text style={styles.count}>({friends.length})</Text>
+            Friends <Text style={styles.count}>{friends.length}</Text>
           </Text>
           {friends.map(friend => (
             <View key={friend.username} style={styles.row}>
-              <Avatar name={friend.username} size={40} />
-              <Text style={[styles.rowName, { flex: 1 }]}>{friend.username}</Text>
+              <Pressable
+                style={styles.friendOpen}
+                disabled={!!actioning}
+                onPress={() => {
+                  void openFriendChat(friend.username);
+                }}>
+                <Avatar name={friend.username} size={52} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowName}>{friend.username}</Text>
+                  <Text style={styles.rowSub}>
+                    {actioning === `chat:${friend.username}`
+                      ? 'Opening chat…'
+                      : 'Tap to open chat'}
+                  </Text>
+                </View>
+                <ChevronRightIcon color={colors.textMuted} size={20} />
+              </Pressable>
               <Button
                 title="Unfriend"
                 small
-                variant="danger"
+                variant="ghost"
                 loading={actioning === `unfriend:${friend.username}`}
-                onPress={() => unfriend(friend.username)}
+                disabled={!!actioning && actioning !== `unfriend:${friend.username}`}
+                onPress={() => setConfirm({ type: 'unfriend', username: friend.username })}
               />
             </View>
           ))}
         </>
       ) : null}
+
+      <ConfirmDialog
+        visible={!!confirm}
+        title={confirmCopy?.title || ''}
+        body={confirmCopy?.body}
+        onClose={() => setConfirm(null)}
+        confirm={{
+          label: confirmCopy?.label || 'Confirm',
+          danger: true,
+          loading: !!actioning,
+          onPress: () => {
+            void runConfirm();
+          },
+        }}
+      />
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
   container: {
     flex: 1,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: 20,
+    backgroundColor: c.background,
   },
   sectionTitle: {
-    ...typography.caption,
+    ...typo.small,
     fontWeight: '700',
-    color: colors.textSecondary,
+    color: c.textMuted,
     textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    fontSize: 12,
+    letterSpacing: 0.7,
     marginTop: spacing.xl,
     marginBottom: spacing.sm,
   },
   count: {
-    color: colors.textMuted,
+    color: c.textMuted,
     fontWeight: '400',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderColor: c.border,
     padding: spacing.md,
     marginBottom: spacing.sm,
     gap: spacing.md,
   },
   rowName: {
-    ...typography.subheading,
+    ...typo.subheading,
   },
   rowSub: {
-    ...typography.small,
+    ...typo.small,
     marginTop: 1,
   },
   actions: {
     flexDirection: 'row',
     gap: spacing.sm,
   },
-  pendingBadge: {
-    backgroundColor: colors.background,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderStrong,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm - 1,
-    borderRadius: radius.full,
-  },
-  pendingBadgeText: {
-    color: colors.textSecondary,
-    fontSize: 13,
-    fontWeight: '600',
+  friendOpen: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minWidth: 0,
   },
 });
+}

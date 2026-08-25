@@ -9,7 +9,8 @@ import React, {
 } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, radius, shadow, spacing } from '../theme';
+import { radius, spacing, type ColorTokens } from '../theme';
+import { useColors, useTheme, useThemedStyles } from '../ThemeContext';
 
 export type ToastTone = 'info' | 'success' | 'danger';
 
@@ -31,17 +32,18 @@ let nextId = 1;
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<ToastItem[]>([]);
   const insets = useSafeAreaInsets();
+  const styles = useThemedStyles(makeToastStyles);
 
   const showToast = useCallback((title: string, body?: string, tone: ToastTone = 'info') => {
     const id = nextId++;
-    setQueue((prev) => {
-      const withoutDup = prev.filter((t) => t.title !== title || t.body !== body);
+    setQueue(prev => {
+      const withoutDup = prev.filter(t => t.title !== title || t.body !== body);
       return [...withoutDup.slice(-2), { id, title, body, tone }];
     });
   }, []);
 
   const dismiss = useCallback((id: number) => {
-    setQueue((prev) => prev.filter((t) => t.id !== id));
+    setQueue(prev => prev.filter(t => t.id !== id));
   }, []);
 
   const value = useMemo(() => ({ showToast }), [showToast]);
@@ -50,7 +52,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       <View pointerEvents="box-none" style={[styles.host, { top: insets.top + spacing.sm }]}>
-        {queue.map((item) => (
+        {queue.map(item => (
           <ToastBanner key={item.id} item={item} onDone={() => dismiss(item.id)} />
         ))}
       </View>
@@ -59,44 +61,47 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 }
 
 function ToastBanner({ item, onDone }: { item: ToastItem; onDone: () => void }) {
+  const colors = useColors();
+  const { shadow } = useTheme();
+  const styles = useThemedStyles(makeToastStyles);
   const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(-12)).current;
+  const translateY = useRef(new Animated.Value(-10)).current;
 
   useEffect(() => {
     Animated.parallel([
-      Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-      Animated.timing(translateY, { toValue: 0, duration: 180, useNativeDriver: true }),
+      Animated.spring(opacity, { toValue: 1, useNativeDriver: true, speed: 18, bounciness: 4 }),
+      Animated.spring(translateY, { toValue: 0, useNativeDriver: true, speed: 18, bounciness: 4 }),
     ]).start();
 
     const hide = setTimeout(() => {
       Animated.parallel([
-        Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-        Animated.timing(translateY, { toValue: -8, duration: 200, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0, duration: 220, useNativeDriver: true }),
+        Animated.timing(translateY, { toValue: -8, duration: 220, useNativeDriver: true }),
       ]).start(({ finished }) => {
         if (finished) onDone();
       });
-    }, 3200);
+    }, 3400);
 
     return () => clearTimeout(hide);
   }, [item.id, onDone, opacity, translateY]);
 
-  const toneStyle =
-    item.tone === 'danger'
-      ? styles.danger
-      : item.tone === 'success'
-        ? styles.success
-        : styles.info;
+  const accent =
+    item.tone === 'danger' ? colors.danger : item.tone === 'success' ? colors.success : colors.primary;
 
   return (
-    <Animated.View style={[styles.toast, toneStyle, shadow.card, { opacity, transform: [{ translateY }] }]}>
-      <Text style={styles.title} numberOfLines={2}>
-        {item.title}
-      </Text>
-      {item.body ? (
-        <Text style={styles.body} numberOfLines={3}>
-          {item.body}
+    <Animated.View
+      style={[styles.toast, shadow.floating, { opacity, transform: [{ translateY }] }]}>
+      <View style={[styles.accent, { backgroundColor: accent }]} />
+      <View style={styles.copy}>
+        <Text style={styles.title} numberOfLines={2}>
+          {item.title}
         </Text>
-      ) : null}
+        {item.body ? (
+          <Text style={styles.body} numberOfLines={3}>
+            {item.body}
+          </Text>
+        ) : null}
+      </View>
     </Animated.View>
   );
 }
@@ -107,41 +112,43 @@ export function useToast() {
   return ctx;
 }
 
-const styles = StyleSheet.create({
-  host: {
-    position: 'absolute',
-    left: spacing.lg,
-    right: spacing.lg,
-    zIndex: 1000,
-    gap: spacing.sm,
-  },
-  toast: {
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderWidth: 1,
-  },
-  info: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-  },
-  success: {
-    backgroundColor: colors.successSoft,
-    borderColor: '#BBF7D0',
-  },
-  danger: {
-    backgroundColor: colors.dangerSoft,
-    borderColor: '#FECACA',
-  },
-  title: {
-    color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  body: {
-    marginTop: 2,
-    color: colors.textSecondary,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-});
+function makeToastStyles(c: ColorTokens) {
+  return {
+    host: {
+      position: 'absolute' as const,
+      left: spacing.lg,
+      right: spacing.lg,
+      zIndex: 1000,
+      gap: spacing.sm,
+    },
+    toast: {
+      flexDirection: 'row' as const,
+      overflow: 'hidden' as const,
+      borderRadius: radius.lg,
+      backgroundColor: c.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      minHeight: 56,
+    },
+    accent: {
+      width: 4,
+    },
+    copy: {
+      flex: 1,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+    },
+    title: {
+      color: c.textPrimary,
+      fontSize: 14.5,
+      fontWeight: '700' as const,
+      letterSpacing: -0.2,
+    },
+    body: {
+      marginTop: 3,
+      color: c.textSecondary,
+      fontSize: 13,
+      lineHeight: 18,
+    },
+  };
+}

@@ -1,0 +1,22 @@
+diff --git a/node_modules/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/DataChannelWrapper.java b/node_modules/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/DataChannelWrapper.java
+index 1111111..2222222 100644
+--- a/node_modules/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/DataChannelWrapper.java
++++ b/node_modules/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/DataChannelWrapper.java
+@@ -63,13 +63,11 @@ class DataChannelWrapper implements DataChannel.Observer {
+         params.putString("reactTag", reactTag);
+         params.putInt("peerConnectionId", peerConnectionId);
+ 
+-        byte[] bytes;
+-        if (buffer.data.hasArray()) {
+-            bytes = buffer.data.array();
+-        } else {
+-            bytes = new byte[buffer.data.remaining()];
+-            buffer.data.get(bytes);
+-        }
++        // Always copy remaining() bytes. ByteBuffer.array() is the full backing
++        // store and often includes prefix/padding — that corrupts binary files.
++        byte[] bytes = new byte[buffer.data.remaining()];
++        buffer.data.get(bytes);
+ 
+         String type;
+         String data;

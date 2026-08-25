@@ -1,17 +1,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   FlatList,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import { api, DeviceRecord } from '../../core/api/endpoints';
+import { setForegroundSurface } from '../../core/push/fcm';
 import { Avatar, Button, EmptyState } from '../../components/ui';
-import { ChevronLeftIcon, PeopleIcon } from '../../components/icons';
-import { colors, radius, spacing, typography } from '../../theme';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ScreenHeader } from '../../components/ScreenHeader';
+import { PeopleIcon } from '../../components/icons';
+import { radius, spacing, type ColorTokens, makeTypography } from '../../theme';
+import { useColors, useThemedStyles } from '../../ThemeContext';
 
 function formatWhen(iso: string | null): string {
   if (!iso) return 'Unknown';
@@ -24,10 +28,14 @@ function formatWhen(iso: string | null): string {
 }
 
 export function DevicesScreen({ onBack }: { onBack: () => void }) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
+  const focused = useIsFocused();
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<DeviceRecord | null>(null);
 
   const load = useCallback(async () => {
     const list = await api.getDevices();
@@ -39,6 +47,10 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
       setError(err instanceof Error ? err.message : 'Failed to load devices');
     });
   }, [load]);
+
+  useEffect(() => {
+    if (focused) setForegroundSurface('other');
+  }, [focused]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -67,13 +79,7 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <View style={styles.header}>
-        <Pressable onPress={onBack} hitSlop={12} style={styles.backButton}>
-          <ChevronLeftIcon color={colors.textPrimary} size={22} />
-        </Pressable>
-        <Text style={styles.headerTitle}>Devices</Text>
-        <View style={{ width: 36 }} />
-      </View>
+      <ScreenHeader title="Devices" onBack={onBack} />
 
       {error ? (
         <View style={styles.errorBanner}>
@@ -84,7 +90,7 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
       <FlatList
         data={devices}
         keyExtractor={item => item.deviceId}
-        contentContainerStyle={{ padding: spacing.lg, flexGrow: 1 }}
+        contentContainerStyle={{ padding: 20, flexGrow: 1 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
         }
@@ -114,7 +120,7 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
                 small
                 variant="danger"
                 loading={revoking === item.deviceId}
-                onPress={() => revoke(item.deviceId)}
+                onPress={() => setPendingRevoke(item)}
               />
             ) : (
               <View style={styles.currentBadge}>
@@ -124,43 +130,44 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
           </View>
         )}
       />
+      <ConfirmDialog
+        visible={!!pendingRevoke}
+        title="Sign out this device?"
+        body={
+          pendingRevoke
+            ? `${pendingRevoke.deviceName || pendingRevoke.modelName || 'This device'} will need to be approved again.`
+            : undefined
+        }
+        onClose={() => setPendingRevoke(null)}
+        confirm={{
+          label: 'Revoke',
+          danger: true,
+          loading: !!revoking,
+          onPress: () => {
+            const id = pendingRevoke?.deviceId;
+            setPendingRevoke(null);
+            if (id) void revoke(id);
+          },
+        }}
+      />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: colors.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  backButton: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: colors.textPrimary,
+    backgroundColor: c.background,
   },
   errorBanner: {
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
   errorText: {
-    color: colors.danger,
+    color: c.danger,
     fontSize: 13,
     fontWeight: '500',
   },
@@ -168,29 +175,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderColor: c.border,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
   name: {
-    ...typography.subheading,
+    ...typo.subheading,
     marginBottom: 2,
   },
   meta: {
-    ...typography.small,
+    ...typo.small,
   },
   currentBadge: {
-    backgroundColor: colors.successSoft,
+    backgroundColor: c.successSoft,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm - 1,
     borderRadius: radius.full,
   },
   currentBadgeText: {
-    color: colors.success,
+    color: c.success,
     fontSize: 12,
     fontWeight: '700',
   },
 });
+}

@@ -4,7 +4,8 @@ import { useSession } from '../core/state/SessionContext';
 import { api } from '../core/api/endpoints';
 import { AuthLayout } from './AuthLayout';
 import { Button, Input } from '../components/ui';
-import { colors, spacing } from '../theme';
+import { spacing, type ColorTokens, makeTypography } from '../theme';
+import { useColors, useThemedStyles } from '../ThemeContext';
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,20}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -16,6 +17,8 @@ export function SignupScreen({
 }: {
   navigation: { navigate: (s: string, params?: object) => void };
 }) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const { signup } = useSession();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -92,7 +95,10 @@ export function SignupScreen({
   };
 
   return (
-    <AuthLayout title="Create your account" subtitle="Pick a username your friends can find you by.">
+    <AuthLayout
+      title="Create your account"
+      subtitle="Pick a username your friends can find you by."
+      onBack={() => navigation.navigate('Login')}>
       {error ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{error}</Text>
@@ -148,6 +154,8 @@ export function SignupScreen({
         secureTextEntry={!showConfirm}
         placeholder="Repeat your password"
         error={confirm && confirm !== password ? "Passwords don't match" : null}
+        hint={confirm && confirm === password ? 'Passwords match' : null}
+        hintColor={colors.success}
         rightElement={
           <Pressable onPress={() => setShowConfirm(v => !v)} hitSlop={10}>
             <Text style={styles.toggle}>{showConfirm ? 'Hide' : 'Show'}</Text>
@@ -172,20 +180,22 @@ export function SignupScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
   errorBanner: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: 10,
+    backgroundColor: c.dangerSoft,
+    borderRadius: 14,
     padding: spacing.md,
     marginBottom: spacing.lg,
   },
   errorText: {
-    color: colors.danger,
+    color: c.danger,
     fontSize: 13,
     fontWeight: '500',
   },
   toggle: {
-    color: colors.primary,
+    color: c.primary,
     fontWeight: '600',
     fontSize: 13,
   },
@@ -200,12 +210,13 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
   },
   footerText: {
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontSize: 14,
   },
   footerLink: {
-    color: colors.primary,
+    color: c.primary,
     fontWeight: '600',
     fontSize: 14,
   },
 });
+}

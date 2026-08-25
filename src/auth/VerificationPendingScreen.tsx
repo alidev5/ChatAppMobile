@@ -3,7 +3,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { api } from '../core/api/endpoints';
 import { AuthLayout } from './AuthLayout';
 import { Button } from '../components/ui';
-import { colors, spacing } from '../theme';
+import { spacing, type ColorTokens, makeTypography } from '../theme';
+import { useColors, useThemedStyles } from '../ThemeContext';
 
 const COOLDOWN = 60;
 
@@ -20,6 +21,8 @@ export function VerificationPendingScreen({
   route: { params: { email: string } };
   navigation: { navigate: (s: string, params?: object) => void; goBack?: () => void };
 }) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const email = route.params?.email || '';
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +60,8 @@ export function VerificationPendingScreen({
   return (
     <AuthLayout
       title="Verify your email"
-      subtitle={`We sent a verification link to ${email || 'your inbox'}. Open it, then come back and sign in.`}>
+      subtitle={`We sent a verification link to ${email || 'your inbox'}. Open it, then come back and sign in.`}
+      onBack={() => navigation.navigate('Login')}>
       {error ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{error}</Text>
@@ -89,32 +93,34 @@ export function VerificationPendingScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
   errorBanner: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: 10,
+    backgroundColor: c.dangerSoft,
+    borderRadius: 14,
     padding: spacing.md,
     marginBottom: spacing.lg,
   },
   errorText: {
-    color: colors.danger,
+    color: c.danger,
     fontSize: 13,
     fontWeight: '500',
   },
   noticeBanner: {
-    backgroundColor: colors.successSoft,
-    borderRadius: 10,
+    backgroundColor: c.successSoft,
+    borderRadius: 14,
     padding: spacing.md,
     marginBottom: spacing.lg,
   },
   noticeText: {
-    color: colors.success,
+    color: c.success,
     fontSize: 13,
     fontWeight: '500',
   },
   countdown: {
     textAlign: 'center',
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontSize: 14,
     fontWeight: '600',
     marginBottom: spacing.md,
@@ -122,9 +128,10 @@ const styles = StyleSheet.create({
   },
   countdownReady: {
     textAlign: 'center',
-    color: colors.success,
+    color: c.success,
     fontSize: 14,
     fontWeight: '600',
     marginBottom: spacing.md,
   },
 });
+}

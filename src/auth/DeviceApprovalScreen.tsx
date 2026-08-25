@@ -13,7 +13,10 @@ export function DeviceApprovalScreen({
   const message = route.params?.message || 'Waiting for admin approval.';
 
   return (
-    <AuthLayout title="Waiting for admin" subtitle={message}>
+    <AuthLayout
+      title="Waiting for admin"
+      subtitle={message}
+      onBack={() => navigation.navigate('Login')}>
       <Button
         title="Back to sign in"
         onPress={() => navigation.navigate('Login')}

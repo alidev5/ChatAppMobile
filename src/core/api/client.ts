@@ -1,3 +1,4 @@
+import { NativeModules } from 'react-native';
 import { API_URL } from './config';
 import { loadSession, saveSession, clearSession } from '../storage';
 
@@ -19,6 +20,19 @@ let onTokensRefreshed: ((access: string) => void) | null = null;
 let forceLogoutInFlight = false;
 let lastRefreshRejectReason = 'Session expired';
 
+function syncPushAuth(access: string | null) {
+  try {
+    const native = NativeModules.LocalPush as {
+      setPushAuth?: (apiUrl: string, accessToken: string) => void;
+      clearPushAuth?: () => void;
+    } | undefined;
+    if (access) native?.setPushAuth?.(API_URL, access);
+    else native?.clearPushAuth?.();
+  } catch {
+    // Native module missing in tests / before Android is ready.
+  }
+}
+
 export function setTokens(access: string | null, refresh: string | null) {
   accessToken = access;
   refreshToken = refresh;
@@ -27,6 +41,7 @@ export function setTokens(access: string | null, refresh: string | null) {
   } else {
     forceLogoutInFlight = true;
   }
+  syncPushAuth(access);
 }
 
 export function getAccessToken() {
@@ -88,6 +103,7 @@ export async function tryRefreshTokens(): Promise<RefreshOutcome> {
       const json = await res.json();
       accessToken = json.accessToken;
       refreshToken = json.refreshToken;
+      syncPushAuth(accessToken);
       const stored = await loadSession();
       if (stored) {
         await saveSession({
@@ -259,7 +275,9 @@ export async function uploadFormData<T>(
       xhr.open('POST', `${API_URL}${path}`);
       if (accessToken) xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
       xhr.upload.onprogress = ev => {
-        if (ev.lengthComputable && ev.total > 0) onProgress(ev.loaded / ev.total);
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(1, Math.max(0, ev.loaded / ev.total)));
+        }
       };
       xhr.onload = () => {
         let json: T | null = null;

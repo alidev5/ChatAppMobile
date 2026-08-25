@@ -69,6 +69,9 @@ yarn-error.log
 # Firebase (download from console; do not commit)
 android/app/google-services.json
 
+# Local E2E decrypt input (contains recovery phrase)
+scripts/decrypt-e2e.local.json
+
 # Yarn
 .yarn/*
 !.yarn/patches

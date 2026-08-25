@@ -1,34 +1,76 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   FlatList,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import { api, BlockedUser } from '../../core/api/endpoints';
+import { useSession } from '../../core/state/SessionContext';
+import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
+import { setCachedMessaging } from '../../core/messaging';
+import { setForegroundSurface } from '../../core/push/fcm';
 import { Avatar, Button, EmptyState } from '../../components/ui';
-import { ChevronLeftIcon, PeopleIcon } from '../../components/icons';
-import { colors, radius, spacing, typography } from '../../theme';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ScreenHeader } from '../../components/ScreenHeader';
+import { PeopleIcon } from '../../components/icons';
+import { radius, spacing, type ColorTokens, makeTypography } from '../../theme';
+import { useColors, useThemedStyles } from '../../ThemeContext';
 
 export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
+  const focused = useIsFocused();
+  const { user } = useSession();
   const [blocks, setBlocks] = useState<BlockedUser[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [unblocking, setUnblocking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingUnblock, setPendingUnblock] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const list = await api.listBlocks();
-    setBlocks(list);
-  }, []);
+    try {
+      const list = await api.listBlocks();
+      setBlocks(list);
+      setError(null);
+      if (user) {
+        const prev = await loadAccountCache(user.id);
+        await saveAccountCache(user.id, {
+          friends: prev?.friends || [],
+          requests: prev?.requests || { incoming: [], outgoing: [] },
+          blocks: list,
+        });
+      }
+    } catch (err) {
+      if (user) {
+        const cached = await loadAccountCache(user.id);
+        if (cached?.blocks?.length) {
+          setBlocks(cached.blocks);
+          setError(null);
+          return;
+        }
+      }
+      setError(err instanceof Error ? err.message : 'Failed to load blocked users');
+    }
+  }, [user]);
 
   useEffect(() => {
-    load().catch(err => {
-      setError(err instanceof Error ? err.message : 'Failed to load blocked users');
-    });
-  }, [load]);
+    if (user) {
+      loadAccountCache(user.id)
+        .then(cached => {
+          if (cached?.blocks?.length) setBlocks(prev => (prev.length ? prev : cached.blocks));
+        })
+        .catch(() => {});
+    }
+    load().catch(() => {});
+  }, [load, user]);
+
+  useEffect(() => {
+    if (focused) setForegroundSurface('other');
+  }, [focused]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -48,6 +90,12 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
     setError(null);
     try {
       await api.unblockUser(username);
+      setCachedMessaging(username, {
+        canMessage: true,
+        friends: true,
+        blockedByMe: false,
+        blockedByThem: false,
+      });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not unblock user');
@@ -58,13 +106,7 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <View style={styles.header}>
-        <Pressable onPress={onBack} hitSlop={12} style={styles.backButton}>
-          <ChevronLeftIcon color={colors.textPrimary} size={22} />
-        </Pressable>
-        <Text style={styles.headerTitle}>Blocked</Text>
-        <View style={{ width: 36 }} />
-      </View>
+      <ScreenHeader title="Blocked" onBack={onBack} />
 
       {error ? (
         <View style={styles.errorBanner}>
@@ -75,7 +117,7 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
       <FlatList
         data={blocks}
         keyExtractor={item => item.id}
-        contentContainerStyle={{ padding: spacing.lg, flexGrow: 1 }}
+        contentContainerStyle={{ padding: 20, flexGrow: 1 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
         }
@@ -100,48 +142,44 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
               small
               variant="danger"
               loading={unblocking === item.username}
-              onPress={() => unblock(item.username)}
+              onPress={() => setPendingUnblock(item.username)}
             />
           </View>
         )}
+      />
+      <ConfirmDialog
+        visible={!!pendingUnblock}
+        title={`Unblock ${pendingUnblock}?`}
+        body="If you're still friends, you can message each other again."
+        onClose={() => setPendingUnblock(null)}
+        confirm={{
+          label: 'Unblock',
+          loading: unblocking === pendingUnblock,
+          onPress: () => {
+            const name = pendingUnblock;
+            setPendingUnblock(null);
+            if (name) void unblock(name);
+          },
+        }}
       />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: colors.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  backButton: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: colors.textPrimary,
+    backgroundColor: c.background,
   },
   errorBanner: {
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
   errorText: {
-    color: colors.danger,
+    color: c.danger,
     fontSize: 13,
     fontWeight: '500',
   },
@@ -149,18 +187,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderColor: c.border,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
   name: {
-    ...typography.subheading,
+    ...typo.subheading,
     marginBottom: 2,
   },
   meta: {
-    ...typography.small,
+    ...typo.small,
   },
 });
+}

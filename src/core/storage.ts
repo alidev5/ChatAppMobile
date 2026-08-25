@@ -3,6 +3,19 @@ import { NativeModules } from 'react-native';
 
 const SESSION_SERVICE = 'chatapp.session';
 const DEVICE_SERVICE = 'chatapp.device';
+const THEME_SERVICE = 'chapp.theme';
+
+export type ThemeMode = 'light' | 'dark';
+
+export async function saveThemeMode(mode: ThemeMode): Promise<void> {
+  await Keychain.setGenericPassword('theme', mode, { service: THEME_SERVICE });
+}
+
+export async function loadThemeMode(): Promise<ThemeMode | null> {
+  const creds = await Keychain.getGenericPassword({ service: THEME_SERVICE });
+  if (!creds) return null;
+  return creds.password === 'dark' ? 'dark' : 'light';
+}
 
 export type StoredSession = {
   accessToken: string;

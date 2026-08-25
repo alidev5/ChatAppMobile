@@ -3,10 +3,8 @@ package com.chatapp
 import android.content.Intent
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
-import com.facebook.react.bridge.Arguments
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
-import com.facebook.react.modules.core.DeviceEventManagerModule
 
 class MainActivity : ReactActivity() {
 
@@ -18,30 +16,37 @@ class MainActivity : ReactActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    emitOpenChat(intent)
+    stashLaunchChat(intent)
   }
 
   override fun onResume() {
     super.onResume()
-    emitOpenChat(intent)
+    LocalPushModule.appForeground = true
+    stashLaunchChat(intent)
   }
 
-  private fun emitOpenChat(intent: Intent?) {
-    val conv = intent?.getStringExtra(LocalPushModule.EXTRA_CONV)
-      ?: intent?.getStringExtra("conversationId")
-      ?: return
-    if (conv.isEmpty()) return
-    val name = intent.getStringExtra(LocalPushModule.EXTRA_NAME)
-      ?: intent.getStringExtra("otherUsername")
-      ?: "Chat"
-    LocalPushModule.stashLaunch(conv, name)
-    val ctx = reactHost?.currentReactContext ?: return
-    val payload = Arguments.createMap().apply {
-      putString("conversationId", conv)
-      putString("otherUsername", name)
+  override fun onPause() {
+    LocalPushModule.appForeground = false
+    super.onPause()
+  }
+
+  private fun stashLaunchChat(intent: Intent?) {
+    try {
+      val incoming = intent ?: return
+      val conv = incoming.getStringExtra(LocalPushModule.EXTRA_CONV)
+        ?: incoming.getStringExtra("conversationId")
+        ?: return
+      if (conv.isEmpty()) return
+      val name = incoming.getStringExtra(LocalPushModule.EXTRA_NAME)
+        ?: incoming.getStringExtra("otherUsername")
+        ?: "Someone"
+      val messageId = incoming.getStringExtra(LocalPushModule.EXTRA_MSG)
+        ?: incoming.getStringExtra("messageId")
+      LocalPushModule.stashLaunch(conv, name, messageId)
+      incoming.removeExtra(LocalPushModule.EXTRA_CONV)
+      incoming.removeExtra(LocalPushModule.EXTRA_MSG)
+    } catch (_: Exception) {
+      // Never crash the activity over a notification extra.
     }
-    ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-      .emit("openChatFromNotification", payload)
-    intent.removeExtra(LocalPushModule.EXTRA_CONV)
   }
 }

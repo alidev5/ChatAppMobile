@@ -42,6 +42,13 @@ export function p2pTransferIdFromUrl(mediaUrl: string | null | undefined): strin
   return mediaUrl.slice(4) || null;
 }
 
+export function isIncomingP2p(message: { id?: string; clientMsgId?: string | null }): boolean {
+  return (
+    String(message.id || '').startsWith('recv_') ||
+    String(message.clientMsgId || '').startsWith('recv_')
+  );
+}
+
 export function formatBytes(n: number): string {
   if (!n || n < 0) return '';
   if (n < 1024) return `${n} B`;

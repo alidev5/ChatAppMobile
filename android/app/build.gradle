@@ -24,7 +24,8 @@ react {
     // debuggableVariants = ["liteDebug", "liteDebugOptimized", "prodDebug", "prodDebugOptimized"]
 
     /* Give Metro/Node more heap so release bundling doesn't OOM */
-    nodeExecutableAndArgs = ["node", "--max-old-space-size=4096"]
+    nodeExecutableAndArgs = ["node", "--max-old-space-size=8192"]
+    extraPackagerArgs = ["--max-workers", "1"]
 
     /* Hermes Commands */
     //   The hermes compiler command to run. By default it is 'hermesc'
@@ -65,7 +66,7 @@ android {
         applicationId "com.chatapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
+        versionCode 3
         versionName "1.0"
     }
     signingConfigs {

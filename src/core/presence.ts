@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api } from './api/endpoints';
 import { onPresence } from './socket';
+import { usePrivacy } from './privacy';
 
 export function usePeerPresence(otherUserId?: string | null, otherUsername?: string) {
+  const { hideOnline, hideLastSeen } = usePrivacy();
   const [online, setOnline] = useState(false);
   const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
   const [peerUserId, setPeerUserId] = useState<string | null>(otherUserId || null);
@@ -33,7 +35,7 @@ export function usePeerPresence(otherUserId?: string | null, otherUsername?: str
       cancelled = true;
       clearInterval(interval);
     };
-  }, [otherUsername]);
+  }, [otherUsername, hideOnline, hideLastSeen]);
 
   useEffect(() => {
     const id = peerUserId ? String(peerUserId) : '';
@@ -46,11 +48,14 @@ export function usePeerPresence(otherUserId?: string | null, otherUsername?: str
       data => {
         if (String(data.userId) !== id) return;
         setOnline(false);
-        if (data.lastSeenAt) setLastSeenAt(data.lastSeenAt);
-        else setLastSeenAt(new Date().toISOString());
+        setLastSeenAt(data.lastSeenAt || null);
       }
     );
   }, [peerUserId]);
 
-  return { online, lastSeenAt, peerUserId };
+  return {
+    online: hideOnline ? false : online,
+    lastSeenAt: hideLastSeen ? null : lastSeenAt,
+    peerUserId,
+  };
 }

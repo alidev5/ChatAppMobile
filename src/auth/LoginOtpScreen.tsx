@@ -1,87 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSession } from '../core/state/SessionContext';
 import { AuthLayout } from './AuthLayout';
+import { LoginAttemptBanner } from './LoginAttemptBanner';
+import { OTP_LENGTH, OtpBoxes } from './OtpBoxes';
+import {
+  formatMmSs,
+  lockSecondsLeft,
+  LOGIN_MAX_ATTEMPTS,
+  parseLoginError,
+} from './loginGuard';
 import { Button } from '../components/ui';
-import { colors, radius, spacing } from '../theme';
+import { spacing, type ColorTokens, makeTypography } from '../theme';
+import { useColors, useThemedStyles } from '../ThemeContext';
 
 const DEFAULT_COOLDOWN = 60;
-const OTP_LENGTH = 6;
-
-function formatMmSs(total: number): string {
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function OtpBoxes({
-  digits,
-  onChangeDigits,
-  onComplete,
-  autoFocus,
-}: {
-  digits: string[];
-  onChangeDigits: (next: string[]) => void;
-  onComplete: (code: string) => void;
-  autoFocus?: boolean;
-}) {
-  const inputRefs = useRef<Array<TextInput | null>>([]);
-
-  const setDigit = (index: number, value: string) => {
-    const clean = value.replace(/\D/g, '');
-    if (!clean) {
-      const next = [...digits];
-      next[index] = '';
-      onChangeDigits(next);
-      return;
-    }
-    // Handles paste of multiple digits into a single box.
-    const chars = clean.split('');
-    const next = [...digits];
-    let cursor = index;
-    for (const ch of chars) {
-      if (cursor >= OTP_LENGTH) break;
-      next[cursor] = ch;
-      cursor++;
-    }
-    onChangeDigits(next);
-    const focusIndex = Math.min(cursor, OTP_LENGTH - 1);
-    inputRefs.current[focusIndex]?.focus();
-    if (next.every(d => d) && next.join('').length === OTP_LENGTH) {
-      onComplete(next.join(''));
-    }
-  };
-
-  const onKeyPress = (index: number, key: string) => {
-    if (key === 'Backspace' && !digits[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-      const next = [...digits];
-      next[index - 1] = '';
-      onChangeDigits(next);
-    }
-  };
-
-  return (
-    <View style={styles.otpRow}>
-      {Array.from({ length: OTP_LENGTH }).map((_, i) => (
-        <TextInput
-          key={i}
-          ref={ref => {
-            inputRefs.current[i] = ref;
-          }}
-          value={digits[i] || ''}
-          onChangeText={text => setDigit(i, text)}
-          onKeyPress={e => onKeyPress(i, e.nativeEvent.key)}
-          keyboardType="number-pad"
-          maxLength={i === 0 ? OTP_LENGTH : 1}
-          autoFocus={autoFocus && i === 0}
-          style={[styles.otpBox, digits[i] ? styles.otpBoxFilled : null]}
-          textAlign="center"
-        />
-      ))}
-    </View>
-  );
-}
 
 export function LoginOtpScreen({
   route,
@@ -97,28 +30,67 @@ export function LoginOtpScreen({
   };
   navigation: { navigate: (s: string, params?: object) => void; goBack: () => void };
 }) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const { verifyLoginOtp, resendLoginOtp } = useSession();
   const { emailOrUsername, password, emailMasked, cooldownSeconds } = route.params;
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
+  const [maxAttempts, setMaxAttempts] = useState(LOGIN_MAX_ATTEMPTS);
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(cooldownSeconds ?? DEFAULT_COOLDOWN);
+  const [lockEndsAt, setLockEndsAt] = useState<number | null>(null);
+  const [lockSeconds, setLockSeconds] = useState(0);
   const [masked, setMasked] = useState(emailMasked);
+  const locked = lockSeconds > 0;
 
   useEffect(() => {
-    if (secondsLeft <= 0) return undefined;
+    if (secondsLeft <= 0 || locked) return undefined;
     const id = setInterval(() => {
       setSecondsLeft(v => (v <= 1 ? 0 : v - 1));
     }, 1000);
     return () => clearInterval(id);
-  }, [secondsLeft > 0]);
+  }, [secondsLeft > 0, locked]);
+
+  useEffect(() => {
+    if (!lockEndsAt) {
+      setLockSeconds(0);
+      return undefined;
+    }
+    const tick = () => {
+      const left = lockSecondsLeft(lockEndsAt);
+      setLockSeconds(left);
+      if (left <= 0) {
+        setLockEndsAt(null);
+        setError(null);
+        setAttemptsLeft(null);
+      }
+    };
+    tick();
+    const id = setInterval(tick, 250);
+    return () => clearInterval(id);
+  }, [lockEndsAt]);
+
+  const applyGuard = (e: unknown) => {
+    const parsed = parseLoginError(e);
+    Keyboard.dismiss();
+    setError(parsed.message);
+    setAttemptsLeft(parsed.attemptsLeft);
+    setMaxAttempts(parsed.maxAttempts);
+    if (parsed.locked) {
+      setLockEndsAt(Date.now() + parsed.retryAfter * 1000);
+    }
+  };
 
   const verify = async (codeOverride?: string) => {
+    if (locked) return;
     const code = (codeOverride ?? digits.join('')).trim();
     if (code.length !== OTP_LENGTH) {
       setError('Enter the 6-digit code from your email');
+      setAttemptsLeft(null);
       return;
     }
     setError(null);
@@ -139,14 +111,14 @@ export function LoginOtpScreen({
       }
       // On success SessionProvider sets user and the auth stack unmounts.
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Verification failed');
+      applyGuard(e);
     } finally {
       setVerifying(false);
     }
   };
 
   const resend = async () => {
-    if (secondsLeft > 0) return;
+    if (locked || secondsLeft > 0) return;
     setError(null);
     setNotice(null);
     setResending(true);
@@ -157,10 +129,7 @@ export function LoginOtpScreen({
       setDigits(Array(OTP_LENGTH).fill(''));
       setNotice('A new code was sent to your email.');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not resend code';
-      setError(msg);
-      const retry = (err as { retryAfter?: number })?.retryAfter;
-      if (typeof retry === 'number' && retry > 0) setSecondsLeft(retry);
+      applyGuard(err);
     } finally {
       setResending(false);
     }
@@ -169,13 +138,16 @@ export function LoginOtpScreen({
   return (
     <AuthLayout
       title="Check your email"
-      subtitle={`We sent a 6-digit login code to ${masked || 'your email'}.`}>
-      {error ? (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
-      ) : null}
-      {notice ? (
+      subtitle={`We sent a 6-digit login code to ${masked || 'your email'}.`}
+      onBack={() => navigation.goBack()}>
+      <LoginAttemptBanner
+        locked={locked}
+        lockSeconds={lockSeconds}
+        attemptsLeft={attemptsLeft}
+        maxAttempts={maxAttempts}
+        message={error}
+      />
+      {notice && !locked ? (
         <View style={styles.noticeBanner}>
           <Text style={styles.noticeText}>{notice}</Text>
         </View>
@@ -186,80 +158,54 @@ export function LoginOtpScreen({
         onChangeDigits={setDigits}
         onComplete={code => verify(code)}
         autoFocus
+        disabled={locked}
       />
 
-      <Text style={styles.countdown}>
-        {secondsLeft > 0 ? `Resend available in ${formatMmSs(secondsLeft)}` : 'You can resend the code now'}
-      </Text>
+      {!locked ? (
+        <Text style={styles.countdown}>
+          {secondsLeft > 0
+            ? `Resend available in ${formatMmSs(secondsLeft)}`
+            : 'You can resend the code now'}
+        </Text>
+      ) : null}
 
       <Button
         title="Verify"
         onPress={() => verify()}
         loading={verifying}
+        disabled={locked}
         style={{ marginTop: spacing.sm }}
       />
-      <Button
-        title="Resend code"
+      <Pressable
         onPress={resend}
-        loading={resending}
-        disabled={secondsLeft > 0}
-        variant="secondary"
-        style={{ marginTop: spacing.md }}
-      />
-      <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={styles.backLink}>
-        <Text style={styles.backLinkText}>Back</Text>
+        disabled={locked || secondsLeft > 0 || resending}
+        hitSlop={10}
+        style={styles.backLink}>
+        <Text style={[styles.backLinkText, (locked || secondsLeft > 0) && { color: colors.textMuted }]}>
+          {resending ? 'Sending…' : 'Resend code'}
+        </Text>
       </Pressable>
     </AuthLayout>
   );
 }
 
-const styles = StyleSheet.create({
-  errorBanner: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: 10,
-    padding: spacing.md,
-    marginBottom: spacing.lg,
-  },
-  errorText: {
-    color: colors.danger,
-    fontSize: 13,
-    fontWeight: '500',
-  },
+function makeStyles(c: ColorTokens) {
+  const typo = makeTypography(c);
+  return StyleSheet.create({
   noticeBanner: {
-    backgroundColor: colors.successSoft,
-    borderRadius: 10,
+    backgroundColor: c.successSoft,
+    borderRadius: 14,
     padding: spacing.md,
     marginBottom: spacing.lg,
   },
   noticeText: {
-    color: colors.success,
+    color: c.success,
     fontSize: 13,
     fontWeight: '500',
   },
-  otpRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    marginBottom: spacing.lg,
-  },
-  otpBox: {
-    flex: 1,
-    height: 52,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    fontSize: 20,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  otpBoxFilled: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primarySoft,
-  },
   countdown: {
     textAlign: 'center',
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontSize: 14,
     fontWeight: '600',
     marginBottom: spacing.md,
@@ -270,8 +216,9 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
   },
   backLinkText: {
-    color: colors.primary,
+    color: c.primary,
     fontWeight: '600',
     fontSize: 14,
   },
 });
+}
