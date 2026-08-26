@@ -5,7 +5,9 @@ export type P2pSignalType =
   | 'offer'
   | 'answer'
   | 'ice'
-  | 'cancel';
+  | 'cancel'
+  | 'peer-offline'
+  | 'blocked';
 
 export type P2pSignal = {
   conversationId: string;

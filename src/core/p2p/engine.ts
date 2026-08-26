@@ -665,23 +665,30 @@ export async function handleP2pSignal(msg: P2pSignal) {
     return;
   }
 
-  if (msg.type === 'peer-offline') {
-    failMessage = 'They are not in the app right now';
-    if (acceptWaiter) {
+  if (msg.type === 'peer-offline' || msg.type === 'blocked') {
+    const blocked = msg.type === 'blocked';
+    failMessage = blocked
+      ? "You can't send files to this person."
+      : 'They are not in the app right now';
+    const conv = msg.conversationId ? String(msg.conversationId) : '';
+    const matchesConv = (id?: string | null) => !conv || !id || String(id) === conv;
+    if (acceptWaiter && matchesConv(session?.conversationId)) {
       const w = acceptWaiter;
       acceptWaiter = null;
       w(false);
-      incoming = null;
-      handlers?.onIncomingCleared();
+      if (incoming && matchesConv(incoming.conversationId)) {
+        incoming = null;
+        handlers?.onIncomingCleared();
+      }
       closeSession();
       return;
     }
-    if (incoming?.transferId === msg.transferId) {
+    if (incoming && matchesConv(incoming.conversationId)) {
       incoming = null;
       handlers?.onIncomingCleared();
     }
-    if (!session || session.transferId === msg.transferId) {
-      handlers?.onError('They are not in the app right now');
+    if (!session || matchesConv(session.conversationId)) {
+      handlers?.onError(failMessage);
       closeSession();
     }
     return;

@@ -7,7 +7,7 @@ import {
   triggerForceLogout,
   setTokensRefreshedHandler,
 } from '../api/client';
-import type { ChatMessage, MessageStatus, PrivacySettings, SendMessagePayload } from '../api/endpoints';
+import type { ChatMessage, MessageStatus, MessagingStatus, PrivacySettings, SendMessagePayload } from '../api/endpoints';
 
 type MessageListener = (message: ChatMessage) => void;
 type StatusListener = (data: {
@@ -18,6 +18,7 @@ type StatusListener = (data: {
 type TypingListener = (data: { conversationId: string; userId: string }) => void;
 type PresenceListener = (data: { userId: string; lastSeenAt?: string | null }) => void;
 type PrivacyListener = (data: Partial<PrivacySettings>) => void;
+type MessagingListener = (data: MessagingStatus) => void;
 type P2pSignalListener = (data: {
   conversationId: string;
   transferId: string;
@@ -36,6 +37,7 @@ const onlineListeners = new Set<PresenceListener>();
 const offlineListeners = new Set<PresenceListener>();
 const p2pListeners = new Set<P2pSignalListener>();
 const privacyListeners = new Set<PrivacyListener>();
+const messagingListeners = new Set<MessagingListener>();
 const connectListeners = new Set<() => void>();
 
 /** Connect with the current accessToken; on auth failure refresh once and reconnect. */
@@ -107,6 +109,11 @@ export function connectSocket(): void {
     }
     if (Object.keys(patch).length === 0) return;
     privacyListeners.forEach(fn => fn(patch));
+  });
+
+  socket.on('messaging:updated', (data: MessagingStatus) => {
+    if (!data?.username || typeof data.canMessage !== 'boolean') return;
+    messagingListeners.forEach(fn => fn(data));
   });
 
   socket.on('session:kicked', (data: { reason?: string }) => {
@@ -247,6 +254,13 @@ export function onPrivacyUpdated(fn: PrivacyListener): () => void {
   privacyListeners.add(fn);
   return () => {
     privacyListeners.delete(fn);
+  };
+}
+
+export function onMessagingUpdated(fn: MessagingListener): () => void {
+  messagingListeners.add(fn);
+  return () => {
+    messagingListeners.delete(fn);
   };
 }
 

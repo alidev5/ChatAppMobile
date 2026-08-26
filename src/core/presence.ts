@@ -5,6 +5,7 @@ import { useHideLastSeen, useHideOnline } from './privacy';
 
 export function usePeerPresence(otherUserId?: string | null, otherUsername?: string) {
   const [online, setOnline] = useState(false);
+  const [reachable, setReachable] = useState(false);
   const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
   const [peerUserId, setPeerUserId] = useState<string | null>(otherUserId || null);
   const hideOnline = useHideOnline();
@@ -22,6 +23,7 @@ export function usePeerPresence(otherUserId?: string | null, otherUsername?: str
         const p = await api.getPresence(otherUsername);
         if (cancelled) return;
         setOnline(!!p.online);
+        setReachable(p.reachable === true || (!!p.online && p.reachable !== false));
         setLastSeenAt(p.lastSeenAt || null);
         if (p.userId) setPeerUserId(String(p.userId));
       } catch {
@@ -45,6 +47,7 @@ export function usePeerPresence(otherUserId?: string | null, otherUsername?: str
       data => {
         if (String(data.userId) !== id) return;
         setOnline(true);
+        setReachable(true);
       },
       data => {
         if (String(data.userId) !== id) return;
@@ -56,6 +59,7 @@ export function usePeerPresence(otherUserId?: string | null, otherUsername?: str
 
   return {
     online: hideOnline ? false : online,
+    reachable,
     lastSeenAt: hideLastSeen ? null : lastSeenAt,
     peerUserId,
   };

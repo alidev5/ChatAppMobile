@@ -97,7 +97,7 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
         <SettingCard
           kicker="Last seen"
           title="Show last seen"
-          body="When this is off, people can’t see when you were last around. You also won’t see theirs."
+          body="When this is off, people can’t see when you were last around. You also won’t see theirs. Chat still works as usual."
           on={!privacy.hideLastSeen}
           onPress={() => onToggle('hideLastSeen')}
           styles={styles}
@@ -106,7 +106,7 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
         <SettingCard
           kicker="Online"
           title="Show when you’re online"
-          body="When this is off, people won’t see the green online dot. You also won’t see theirs."
+          body="When this is off, people won’t see the green online dot. Direct files, typing, and chat still work."
           on={!privacy.hideOnline}
           onPress={() => onToggle('hideOnline')}
           styles={styles}
@@ -115,7 +115,7 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
         <SettingCard
           kicker="Read receipts"
           title="Send read receipts"
-          body="When this is off, new messages stay on delivered ticks until you turn it back on. Blue ticks that were already there stay blue."
+          body="When this is off, new messages stay on grey ticks. Unread still clears when you open the chat. Blue ticks that were already there stay blue."
           on={!privacy.hideReadReceipts}
           onPress={() => onToggle('hideReadReceipts')}
           styles={styles}

@@ -24,6 +24,7 @@ import {
   markDelivered,
   markSeen,
   onMessageStatus,
+  onMessagingUpdated,
   onNewMessage,
   onSocketConnect,
   sendMessage,
@@ -36,7 +37,7 @@ import { CachesDirectoryPath, DocumentDirectoryPath, unlink } from '@dr.pogodin/
 import { encryptFileForUpload } from '../e2e/fileBytes';
 import { markSavedToPhone, guessMime } from '../media/saveToDevice';
 import { canMarkSeen, setReadingChat } from '../chat/visibility';
-import { hydrateMessagingCache, replaceMessagingCacheFromDb } from '../chat/messagingGate';
+import { hydrateMessagingCache, replaceMessagingCacheFromDb, writeGateFromDb, getCachedGate, composerNoticeFor } from '../chat/messagingGate';
 import { getPrivacy } from '../privacy';
 import {
   cacheRemoteMedia,
@@ -758,6 +759,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user]);
 
+  useEffect(() => {
+    if (!user) return undefined;
+    return onMessagingUpdated(status => {
+      void writeGateFromDb(user.id, status);
+    });
+  }, [user]);
+
   const acknowledgeMessages = useCallback(
     (conversationId: string, messages: LocalMessage[]) => {
       if (!user) return;
@@ -774,17 +782,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         .filter(m => m.status !== 'seen' && !seenSent.current.has(m.id))
         .map(m => m.id);
       if (!canMarkSeen(conversationId)) return;
-      if (getPrivacy().hideReadReceipts) {
-        setConversations(prev =>
-          prev.map(c => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
-        );
-        return;
-      }
       for (const id of unseenIds) seenSent.current.add(id);
       if (unseenIds.length) {
         emitSeen({ messageIds: unseenIds, conversationId });
       }
-      if (unseenIds.length) {
+      if (unseenIds.length && !getPrivacy().hideReadReceipts) {
         setMessagesByConv(prev => ({
           ...prev,
           [conversationId]: (prev[conversationId] || []).map(m =>
@@ -895,9 +897,28 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [refreshConversations, wrapE2e, revealMessage]
   );
 
+  const ensureCanMessagePeer = useCallback(
+    async (conversationId: string) => {
+      const uname = conversationsRef.current.find(c => c.id === conversationId)?.otherUsername;
+      if (!user || !uname) return;
+      let gate = getCachedGate(user.id, uname);
+      try {
+        const status = await api.getMessagingStatus(uname);
+        gate = await writeGateFromDb(user.id, status);
+      } catch {
+        // last known local copy of the database gate
+      }
+      if (gate && !gate.canMessage) {
+        throw new Error(composerNoticeFor(gate) || "You can't message this person.");
+      }
+    },
+    [user]
+  );
+
   const send = useCallback(
     async (conversationId: string, content: string, opts?: { replyTo?: QuotedReply | null }) => {
       if (!user) return;
+      await ensureCanMessagePeer(conversationId);
       const clientMsgId = randomClientId();
       const optimistic: LocalMessage = {
         id: clientMsgId,
@@ -926,7 +947,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         notifyPreview: content,
       });
     },
-    [user, deliver]
+    [user, deliver, ensureCanMessagePeer]
   );
 
   const uploadAndDeliver = useCallback(
@@ -1003,6 +1024,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const sendLocalMedia = useCallback(
     async (conversationId: string, media: LocalMediaInput, opts?: { replyTo?: QuotedReply | null }) => {
       if (!user) return;
+      await ensureCanMessagePeer(conversationId);
       const clientMsgId = randomClientId();
       let localUri = media.localUri;
       try {
@@ -1033,7 +1055,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }));
       await uploadAndDeliver(conversationId, clientMsgId, { ...media, localUri });
     },
-    [user, uploadAndDeliver]
+    [user, uploadAndDeliver, ensureCanMessagePeer]
   );
 
   const applyTransferProgress = useCallback(
@@ -1114,6 +1136,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const sendDirectMedia = useCallback(
     async (conversationId: string, media: LocalMediaInput & { size: number }) => {
       if (!user) return;
+      await ensureCanMessagePeer(conversationId);
       const live = await waitUntilSocketConnected();
       if (!live) {
         throw new Error('Could not reach them. Stay in the app and try again.');
@@ -1165,7 +1188,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
     },
-    [user]
+    [user, ensureCanMessagePeer]
   );
 
   const recordP2pFile = useCallback(
@@ -1286,6 +1309,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           }));
           return;
         }
+        await ensureCanMessagePeer(conversationId);
         const transferId = `p2p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
         const mediaUrl = p2pMediaUrl(transferId);
         setMessagesByConv(prev => ({
@@ -1312,7 +1336,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             mime: guessMime(msg.mediaName, msg.mediaMimeType),
             size: 0,
           });
-        } catch {
+        } catch (err) {
           setMessagesByConv(prev => ({
             ...prev,
             [conversationId]: (prev[conversationId] || []).map(m =>
@@ -1321,11 +1345,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                 : m
             ),
           }));
+          throw err;
         }
         return;
       }
 
       if (msg.localUri && (msg.type === 'image' || msg.type === 'file' || msg.type === 'video')) {
+        await ensureCanMessagePeer(conversationId);
         await uploadAndDeliver(conversationId, clientMsgId, {
           type: msg.type,
           localUri: msg.localUri,
@@ -1335,6 +1361,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      await ensureCanMessagePeer(conversationId);
       setMessagesByConv(prev => ({
         ...prev,
         [conversationId]: (prev[conversationId] || []).map(m =>
@@ -1359,7 +1386,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             : msg.content || 'Message',
       });
     },
-    [deliver, uploadAndDeliver, user]
+    [deliver, uploadAndDeliver, user, ensureCanMessagePeer]
   );
 
   useEffect(() => {

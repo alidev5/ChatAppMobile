@@ -103,6 +103,7 @@ export type DeleteMessageResponse =
 export type PresenceResponse = {
   userId?: string;
   online: boolean;
+  reachable?: boolean;
   lastSeenAt: string | null;
 };
 

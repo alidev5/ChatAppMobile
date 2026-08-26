@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -26,6 +27,7 @@ import {
 } from './engine';
 import type { P2pIncoming, P2pProgress, P2pSignal } from './types';
 import { formatBytes } from './types';
+import { composerNoticeFor, getCachedGate, watchMessagingGate } from '../chat/messagingGate';
 
 type P2pContextValue = {
   incoming: P2pIncoming | null;
@@ -48,6 +50,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
   const { showToast } = useToast();
   const [incoming, setIncoming] = useState<P2pIncoming | null>(null);
   const [progress, setProgress] = useState<P2pProgress | null>(null);
+  const acceptingRef = useRef(false);
 
   useEffect(() => {
     if (!user) {
@@ -58,7 +61,17 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
     }
 
     setP2pHandlers({
-      onIncoming: req => setIncoming(req),
+      onIncoming: req => {
+        const other =
+          conversations.find(c => c.id === req.conversationId)?.otherUsername || '';
+        const gate = getCachedGate(user.id, other);
+        if (gate && !gate.canMessage) {
+          rejectIncomingEngine();
+          return;
+        }
+        acceptingRef.current = false;
+        setIncoming(req);
+      },
       onIncomingCleared: () => setIncoming(null),
       onProgress: p => {
         setProgress(p);
@@ -101,7 +114,24 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       unsub();
       setP2pHandlers(null);
     };
-  }, [user, recordP2pFile, showToast, applyTransferProgress, failActiveP2p]);
+  }, [user, conversations, recordP2pFile, showToast, applyTransferProgress, failActiveP2p]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    return watchMessagingGate((username, gate) => {
+      if (gate.canMessage) return;
+      const name = username.trim().toLowerCase();
+      const matchesPeer = (conversationId?: string | null) => {
+        if (!conversationId) return false;
+        const other = conversations.find(c => c.id === conversationId)?.otherUsername;
+        return String(other || '').trim().toLowerCase() === name;
+      };
+      if (matchesPeer(incoming?.conversationId) || matchesPeer(progress?.conversationId)) {
+        cancelP2pTransfer();
+        failActiveP2p();
+      }
+    });
+  }, [user, conversations, incoming, progress, failActiveP2p]);
 
   const sendDirect = useCallback(
     async (opts: {
@@ -111,13 +141,19 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       mime: string;
       size: number;
     }) => {
+      const other =
+        conversations.find(c => c.id === opts.conversationId)?.otherUsername || '';
+      const gate = getCachedGate(user?.id, other);
+      if (gate && !gate.canMessage) {
+        throw new Error(composerNoticeFor(gate) || "You can't message this person.");
+      }
       const live = await waitUntilSocketConnected();
       if (!live) {
         throw new Error('Could not reach them. Stay in the app and try again.');
       }
       await startP2pSend(opts);
     },
-    []
+    [user, conversations]
   );
 
   const incomingName =
@@ -164,7 +200,10 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
         visible={!!incoming}
         transparent
         animationType="fade"
-        onRequestClose={rejectIncomingEngine}>
+        onRequestClose={() => {
+          if (acceptingRef.current) return;
+          rejectIncomingEngine();
+        }}>
         <View style={styles.backdrop}>
           <View style={styles.card}>
             <Text style={styles.title}>Incoming file</Text>
@@ -182,6 +221,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
               <Pressable
                 onPress={() => {
                   const req = incoming;
+                  acceptingRef.current = true;
                   void acceptIncomingEngine();
                   if (req) beginP2pReceive(req);
                 }}

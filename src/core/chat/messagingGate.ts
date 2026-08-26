@@ -8,6 +8,18 @@ export type MessagingGate = {
 };
 
 const memory = new Map<string, MessagingGate>();
+const gateWatchers = new Set<(username: string, gate: MessagingGate) => void>();
+
+export function watchMessagingGate(fn: (username: string, gate: MessagingGate) => void): () => void {
+  gateWatchers.add(fn);
+  return () => {
+    gateWatchers.delete(fn);
+  };
+}
+
+function notifyGateWatchers(username: string, gate: MessagingGate) {
+  gateWatchers.forEach(fn => fn(username, gate));
+}
 
 function key(userId: string, username: string) {
   return `${userId}:${String(username).trim().toLowerCase()}`;
@@ -29,6 +41,7 @@ export function getCachedGate(userId: string | undefined, username: string): Mes
 function putCachedGate(userId: string, username: string, gate: MessagingGate) {
   if (!userId || !username) return;
   memory.set(key(userId, username), gate);
+  notifyGateWatchers(username, gate);
 }
 
 export function composerNoticeFor(gate: MessagingGate): string | null {

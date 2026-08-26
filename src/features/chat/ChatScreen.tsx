@@ -33,6 +33,7 @@ import {
   composerNoticeFor,
   getCachedGate,
   hydrateMessagingCache,
+  watchMessagingGate,
   writeGateFromDb,
   type MessagingGate,
 } from '../../core/chat/messagingGate';
@@ -476,15 +477,17 @@ function FileChip({
   isMine,
   onOpen,
   onRetry,
+  allowRetry,
 }: {
   message: LocalMessage;
   isMine: boolean;
   onOpen: () => void;
   onRetry: () => void;
+  allowRetry?: boolean;
 }) {
   const colors = useColors();
   const styles = useChatStyles();
-  const canRetry = isMine && !!message.failed;
+  const canRetry = isMine && !!message.failed && allowRetry !== false;
   const unlocking = isUnlockingMedia(message);
   const verb = transferVerb(message, isMine);
   return (
@@ -562,7 +565,7 @@ export function ChatScreen({
     setActiveConversation,
   } = useChat();
   const otherUserId = conversations.find(c => c.id === conversationId)?.otherUserId;
-  const { online, lastSeenAt } = usePeerPresence(otherUserId, otherUsername);
+  const { online, lastSeenAt, reachable } = usePeerPresence(otherUserId, otherUsername);
   const chatFocused = useIsFocused();
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [draft, setDraft] = useState('');
@@ -709,9 +712,18 @@ export function ChatScreen({
   }, [otherUsername, applyGate, user]);
 
   useEffect(() => {
-    if (getCachedGate(user?.id, otherUsername)) return;
     void refreshMessaging();
-  }, [refreshMessaging, user?.id, otherUsername]);
+    return onSocketConnect(() => {
+      void refreshMessaging();
+    });
+  }, [refreshMessaging]);
+
+  useEffect(() => {
+    return watchMessagingGate((username, gate) => {
+      if (username.trim().toLowerCase() !== otherUsername.trim().toLowerCase()) return;
+      applyGate(gate);
+    });
+  }, [otherUsername, applyGate]);
 
   useEffect(() => {
     if (!user || getCachedGate(user.id, otherUsername)) return;
@@ -904,11 +916,15 @@ export function ChatScreen({
 
   const retryMessage = async (clientMsgId: string | null) => {
     if (!clientMsgId) return;
+    if (canMessage === false) {
+      setSendError(composerNotice || "You can't message this person.");
+      return;
+    }
     setSendError(null);
     try {
       await retry(conversationId, clientMsgId);
-    } catch {
-      setSendError('Message failed to send');
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Message failed to send');
     }
   };
 
@@ -975,7 +991,18 @@ export function ChatScreen({
   const pickDirect = async () => {
     setAttachMenuOpen(false);
     setSendError(null);
-    if (!online) {
+    if (canMessage === false) {
+      setSendError(composerNotice || "You can't message this person.");
+      return;
+    }
+    let inApp = reachable;
+    try {
+      const p = await api.getPresence(otherUsername);
+      inApp = p.reachable === true || (!!p.online && p.reachable !== false);
+    } catch {
+      // fall back to last known reachable
+    }
+    if (!inApp) {
       setSendError('They need to be in the app to receive a direct file.');
       return;
     }
@@ -987,7 +1014,13 @@ export function ChatScreen({
     try {
       const [doc] = await pick({ type: [types.allFiles] });
       if (!doc?.uri) return;
-      if (!online || !isSocketConnected()) {
+      try {
+        const p = await api.getPresence(otherUsername);
+        inApp = p.reachable === true || (!!p.online && p.reachable !== false);
+      } catch {
+        // keep last check
+      }
+      if (!inApp || !isSocketConnected()) {
         setSendError('They went offline. Direct send needs both of you in the app.');
         return;
       }
@@ -1059,6 +1092,10 @@ export function ChatScreen({
       const incomingP2p =
         !!p2pTransferIdFromUrl(message.mediaUrl) && String(message.senderId) !== String(user?.id);
       if (incomingP2p) return;
+      if (canMessage === false) {
+        setSendError(composerNotice || "You can't message this person.");
+        return;
+      }
       retryMessage(message.clientMsgId);
     }
   };
@@ -1179,11 +1216,12 @@ export function ChatScreen({
     }
   };
 
-  const presenceLabel = peerTyping
-    ? `${otherUsername} is typing…`
-    : online
-    ? 'Online'
-    : formatLastSeen(lastSeenAt);
+  const presenceLabel =
+    peerTyping && online
+      ? `${otherUsername} is typing…`
+      : online
+      ? 'Online'
+      : formatLastSeen(lastSeenAt);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -1351,7 +1389,7 @@ export function ChatScreen({
                           <MediaThumb
                             message={message}
                             isMine={isMine}
-                            canRetry={isMine}
+                            canRetry={isMine && canMessage === true}
                             onRetry={() => retryMessage(message.clientMsgId)}
                             onOpen={() =>
                               selectionMode ? toggleSelect(message.id) : openMediaUrl(message)
@@ -1362,6 +1400,7 @@ export function ChatScreen({
                           <FileChip
                             message={message}
                             isMine={isMine}
+                            allowRetry={canMessage === true}
                             onRetry={() => retryMessage(message.clientMsgId)}
                             onOpen={() =>
                               selectionMode ? toggleSelect(message.id) : openMediaUrl(message)
