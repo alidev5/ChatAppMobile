@@ -58,7 +58,7 @@ export function HomeScreen({
   const shownRef = useRef(new Set<string>());
 
   const unreadChatCount = useMemo(
-    () => conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+    () => conversations.filter(c => (c.unreadCount || 0) > 0).length,
     [conversations]
   );
 
@@ -172,8 +172,10 @@ export function HomeScreen({
             key === 'chats' ? unreadChatCount : key === 'friends' ? incomingRequestCount : 0;
           return (
             <Pressable key={key} style={styles.tabItem} onPress={() => setTab(key)}>
-              <View style={[styles.tabIconWrap, active && styles.tabIconWrapActive]}>
-                <Icon color={active ? colors.primary : colors.textMuted} size={21} />
+              <View style={styles.tabIconOuter}>
+                <View style={[styles.tabIconWrap, active && styles.tabIconWrapActive]}>
+                  <Icon color={active ? colors.primary : colors.textMuted} size={21} />
+                </View>
                 {badge > 0 ? (
                   <View style={styles.tabBadge}>
                     <Text style={styles.tabBadgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
@@ -309,14 +311,18 @@ function makeStyles(c: ColorTokens) {
     alignItems: 'center',
     gap: 4,
   },
+  tabIconOuter: {
+    width: 48,
+    height: 32,
+    position: 'relative',
+  },
   tabIconWrap: {
     width: 48,
     height: 32,
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
-    position: 'relative',
+    overflow: 'hidden',
   },
   tabIconWrapActive: {
     backgroundColor: c.primarySoft,
@@ -324,7 +330,7 @@ function makeStyles(c: ColorTokens) {
   tabBadge: {
     position: 'absolute',
     top: -4,
-    right: 0,
+    right: -2,
     minWidth: 16,
     height: 16,
     paddingHorizontal: 4,
