@@ -38,7 +38,7 @@ import {
   writeGateFromDb,
   type MessagingGate,
 } from '../../core/chat/messagingGate';
-import { loadAccountCache } from '../../core/offline/localDb';
+import { loadAccountCache, loadConvMessages } from '../../core/offline/localDb';
 import { api, ChatMessage, QuotedReply } from '../../core/api/endpoints';
 import {
   isSocketConnected,
@@ -679,7 +679,6 @@ export function ChatScreen({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<ChatMessage[]>([]);
-  const [searching, setSearching] = useState(false);
   const [viewerMessage, setViewerMessage] = useState<LocalMessage | null>(null);
   const [openingFile, setOpeningFile] = useState(false);
   const [replyTo, setReplyTo] = useState<QuotedReply | null>(null);
@@ -691,6 +690,7 @@ export function ChatScreen({
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peerTypingClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTypingRef = useRef(false);
+  const searchPoolRef = useRef<LocalMessage[]>([]);
 
   const messages = messagesFor(conversationId);
   const rows = buildRows(messages, user?.id);
@@ -1298,25 +1298,41 @@ export function ChatScreen({
     setHeaderMenuOpen(false);
     setSearchQuery('');
     setSearchResults([]);
+    const local = messagesFor(conversationId);
+    searchPoolRef.current = local;
     setSearchOpen(true);
+    if (!user) return;
+    void loadConvMessages(user.id, conversationId)
+      .then(cached => {
+        const byId = new Map(searchPoolRef.current.map(m => [m.id, m]));
+        for (const m of cached) {
+          if (m?.id && !byId.has(m.id)) byId.set(m.id, m as LocalMessage);
+        }
+        searchPoolRef.current = [...byId.values()];
+      })
+      .catch(() => {});
   };
 
-  const runSearch = async (q: string) => {
+  const runSearch = (q: string) => {
     setSearchQuery(q);
-    const query = q.trim();
-    if (!query) {
+    const needle = q.trim().toLowerCase();
+    if (!needle) {
       setSearchResults([]);
       return;
     }
-    setSearching(true);
-    try {
-      const results = await api.searchMessages(conversationId, query);
-      setSearchResults(results);
-    } catch {
-      setSearchResults([]);
-    } finally {
-      setSearching(false);
+    const pool = searchPoolRef.current.length ? searchPoolRef.current : messagesFor(conversationId);
+    const hits: LocalMessage[] = [];
+    const seen = new Set<string>();
+    for (let i = pool.length - 1; i >= 0; i -= 1) {
+      const m = pool[i];
+      if (!m?.id || m.deletedAt || seen.has(m.id)) continue;
+      seen.add(m.id);
+      const hay = `${m.content || ''} ${m.mediaName || ''} ${m.replyTo?.preview || ''}`.toLowerCase();
+      if (!hay.includes(needle)) continue;
+      hits.push(m);
+      if (hits.length >= 50) break;
     }
+    setSearchResults(hits);
   };
 
   const presenceLabel = peerTyping
@@ -1808,31 +1824,32 @@ export function ChatScreen({
                 <Text style={styles.searchCancel}>Close</Text>
               </Pressable>
             </View>
-            {searching ? (
-              <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.primary} />
-            ) : (
-              <FlatList
-                data={searchResults}
-                keyExtractor={m => m.id}
-                contentContainerStyle={{ padding: spacing.lg }}
-                ListEmptyComponent={
-                  searchQuery.trim() ? (
-                    <Text style={styles.searchEmpty}>No messages found</Text>
-                  ) : null
-                }
-                renderItem={({ item }) => (
-                  <View style={styles.searchResultRow}>
-                    <Text style={styles.searchResultMeta}>
-                      {String(item.senderId) === String(user?.id) ? 'You' : otherUsername} ·{' '}
-                      {formatClock(item.createdAt)}
-                    </Text>
-                    <Text style={styles.searchResultText} numberOfLines={2}>
-                      {item.content || item.mediaName || 'Attachment'}
-                    </Text>
-                  </View>
-                )}
-              />
-            )}
+            <FlatList
+              data={searchResults}
+              keyExtractor={m => m.id}
+              contentContainerStyle={{ padding: spacing.lg }}
+              ListEmptyComponent={
+                searchQuery.trim() ? (
+                  <Text style={styles.searchEmpty}>No messages found</Text>
+                ) : null
+              }
+              renderItem={({ item }) => (
+                <Pressable
+                  onPress={() => {
+                    setSearchOpen(false);
+                    void jumpToQuoted(item.id);
+                  }}
+                  style={styles.searchResultRow}>
+                  <Text style={styles.searchResultMeta}>
+                    {String(item.senderId) === String(user?.id) ? 'You' : otherUsername} ·{' '}
+                    {formatClock(item.createdAt)}
+                  </Text>
+                  <Text style={styles.searchResultText} numberOfLines={2}>
+                    {item.content || item.mediaName || 'Attachment'}
+                  </Text>
+                </Pressable>
+              )}
+            />
           </SafeAreaView>
         </View>
       </Modal>
