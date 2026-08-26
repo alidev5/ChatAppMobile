@@ -17,7 +17,8 @@ import {
 import { setTokens, setForceLogoutHandler, hasSessionTokens, refreshIfExpiringSoon } from '../api/client';
 import { saveSession, loadSession, clearSession } from '../storage';
 import { getDeviceInfo } from '../deviceInfo';
-import { connectSocket, disconnectSocket, emitAppPresence } from '../socket';
+import { connectSocket, disconnectSocket, emitAppPresence, onPrivacyUpdated } from '../socket';
+import { applyPrivacyUpdate, loadPrivacy, resetPrivacy } from '../privacy';
 import { registerPushToken, listenForPushTokenRefresh } from '../push/fcm';
 
 type SessionUser = { id: string; username: string };
@@ -81,6 +82,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setRefreshTokenValue(null);
     setTokens(null, null);
+    resetPrivacy();
     disconnectSocket();
     await clearSession();
   }, []);
@@ -121,6 +123,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(t2);
       stop();
     };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    loadPrivacy().catch(() => {});
+    return onPrivacyUpdated(data => applyPrivacyUpdate(data));
   }, [user]);
 
   // Fast session ping on every authenticated screen (Home, Chat, Devices…).

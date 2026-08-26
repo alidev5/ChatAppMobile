@@ -7,7 +7,7 @@ import {
   triggerForceLogout,
   setTokensRefreshedHandler,
 } from '../api/client';
-import type { ChatMessage, MessageStatus, SendMessagePayload } from '../api/endpoints';
+import type { ChatMessage, MessageStatus, PrivacySettings, SendMessagePayload } from '../api/endpoints';
 
 type MessageListener = (message: ChatMessage) => void;
 type StatusListener = (data: {
@@ -17,6 +17,7 @@ type StatusListener = (data: {
 }) => void;
 type TypingListener = (data: { conversationId: string; userId: string }) => void;
 type PresenceListener = (data: { userId: string; lastSeenAt?: string | null }) => void;
+type PrivacyListener = (data: Partial<PrivacySettings>) => void;
 type P2pSignalListener = (data: {
   conversationId: string;
   transferId: string;
@@ -34,6 +35,7 @@ const typingStopListeners = new Set<TypingListener>();
 const onlineListeners = new Set<PresenceListener>();
 const offlineListeners = new Set<PresenceListener>();
 const p2pListeners = new Set<P2pSignalListener>();
+const privacyListeners = new Set<PrivacyListener>();
 const connectListeners = new Set<() => void>();
 
 /** Connect with the current accessToken; on auth failure refresh once and reconnect. */
@@ -88,6 +90,23 @@ export function connectSocket(): void {
   });
   socket.on('user:offline', (data: { userId: string; lastSeenAt?: string | null }) => {
     offlineListeners.forEach(fn => fn(data));
+  });
+
+  socket.on('privacy:updated', (data: Partial<PrivacySettings>) => {
+    const patch: Partial<PrivacySettings> = {};
+    if (typeof data?.hideLastSeen === 'boolean') patch.hideLastSeen = data.hideLastSeen;
+    if (typeof data?.hideOnline === 'boolean') patch.hideOnline = data.hideOnline;
+    if (typeof data?.hideReadReceipts === 'boolean') patch.hideReadReceipts = data.hideReadReceipts;
+    if (
+      typeof data?.hidePresence === 'boolean' &&
+      typeof data?.hideLastSeen !== 'boolean' &&
+      typeof data?.hideOnline !== 'boolean'
+    ) {
+      patch.hideLastSeen = data.hidePresence;
+      patch.hideOnline = data.hidePresence;
+    }
+    if (Object.keys(patch).length === 0) return;
+    privacyListeners.forEach(fn => fn(patch));
   });
 
   socket.on('session:kicked', (data: { reason?: string }) => {
@@ -221,6 +240,13 @@ export function onPresence(
   return () => {
     onlineListeners.delete(onOnline);
     offlineListeners.delete(onOffline);
+  };
+}
+
+export function onPrivacyUpdated(fn: PrivacyListener): () => void {
+  privacyListeners.add(fn);
+  return () => {
+    privacyListeners.delete(fn);
   };
 }
 

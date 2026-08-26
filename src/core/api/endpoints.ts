@@ -98,6 +98,13 @@ export type PresenceResponse = {
   lastSeenAt: string | null;
 };
 
+export type PrivacySettings = {
+  hideLastSeen: boolean;
+  hideOnline: boolean;
+  hideReadReceipts: boolean;
+  hidePresence?: boolean;
+};
+
 export type MediaUploadResponse = {
   mediaUrl: string;
   mediaName: string;
@@ -240,6 +247,11 @@ export const api = {
 
   getPresence: (username: string) =>
     request<PresenceResponse>('GET', `/users/presence/${encodeURIComponent(username)}`),
+
+  getPrivacy: () => request<PrivacySettings>('GET', '/users/me/privacy'),
+
+  updatePrivacy: (patch: Partial<PrivacySettings>) =>
+    request<PrivacySettings>('PATCH', '/users/me/privacy', patch),
 
   sendFriendRequest: (toUsername: string) =>
     request<{ id: string }>('POST', '/friend-requests', { toUsername }),

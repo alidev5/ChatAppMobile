@@ -21,11 +21,12 @@ import { SetupE2eScreen } from './auth/SetupE2eScreen';
 import { RestoreE2eScreen } from './auth/RestoreE2eScreen';
 import { HomeScreen } from './HomeScreen';
 import { SecurityScreen } from './features/security/SecurityScreen';
+import { PrivacyScreen } from './features/privacy/PrivacyScreen';
 import { ChatScreen } from './features/chat/ChatScreen';
 import { DevicesScreen } from './features/devices/DevicesScreen';
 import { BlockedUsersScreen } from './features/blocks/BlockedUsersScreen';
 import { BrandMark } from './components/BrandMark';
-import { colors } from './theme';
+import { ThemeProvider, useTheme } from './ThemeContext';
 import type { ConversationSummary } from './core/api/endpoints';
 
 registerGlobals();
@@ -48,6 +49,7 @@ export type RootStackParamList = {
   Devices: undefined;
   Blocked: undefined;
   Security: undefined;
+  Privacy: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -70,18 +72,40 @@ function flushPendingPushChat() {
   navigationRef.navigate('Chat', chat);
 }
 
-const navTheme = {
-  ...DefaultTheme,
-  colors: {
-    ...DefaultTheme.colors,
-    background: colors.background,
-    primary: colors.primary,
-  },
-};
+function ThemedNavigation({ children }: { children: React.ReactNode }) {
+  const { colors, isDark } = useTheme();
+  const navTheme = {
+    ...DefaultTheme,
+    dark: isDark,
+    colors: {
+      ...DefaultTheme.colors,
+      background: colors.background,
+      card: colors.surface,
+      primary: colors.primary,
+      text: colors.textPrimary,
+      border: colors.border,
+    },
+  };
+  return (
+    <>
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
+      <NavigationContainer
+        ref={navigationRef}
+        theme={navTheme}
+        onReady={() => flushPendingPushChat()}>
+        {children}
+      </NavigationContainer>
+    </>
+  );
+}
 
 function Router() {
   const { booting, user } = useSession();
   const e2e = useE2e();
+  const { colors } = useTheme();
 
   useEffect(() => {
     if (!booting && user) {
@@ -119,6 +143,7 @@ function Router() {
                 onOpenDevices={() => navigation.navigate('Devices')}
                 onOpenBlocked={() => navigation.navigate('Blocked')}
                 onOpenSecurity={() => navigation.navigate('Security')}
+                onOpenPrivacy={() => navigation.navigate('Privacy')}
               />
             )}
           </Stack.Screen>
@@ -139,6 +164,9 @@ function Router() {
           </Stack.Screen>
           <Stack.Screen name="Security">
             {({ navigation }) => <SecurityScreen onBack={() => navigation.goBack()} />}
+          </Stack.Screen>
+          <Stack.Screen name="Privacy">
+            {({ navigation }) => <PrivacyScreen onBack={() => navigation.goBack()} />}
           </Stack.Screen>
         </>
       ) : (
@@ -168,24 +196,21 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
-      <ToastProvider>
-        <SessionProvider>
-          <E2eProvider>
-          <ChatProvider>
-            <P2pProvider>
-              <NavigationContainer
-                ref={navigationRef}
-                theme={navTheme}
-                onReady={() => flushPendingPushChat()}
-              >
-                <Router />
-              </NavigationContainer>
-            </P2pProvider>
-          </ChatProvider>
-          </E2eProvider>
-        </SessionProvider>
-      </ToastProvider>
+      <ThemeProvider>
+        <ToastProvider>
+          <SessionProvider>
+            <E2eProvider>
+            <ChatProvider>
+              <P2pProvider>
+                <ThemedNavigation>
+                  <Router />
+                </ThemedNavigation>
+              </P2pProvider>
+            </ChatProvider>
+            </E2eProvider>
+          </SessionProvider>
+        </ToastProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

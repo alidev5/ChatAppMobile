@@ -10,10 +10,11 @@ import { SearchScreen } from './features/search/SearchScreen';
 import { ChatIcon, PeopleIcon, SearchIcon, SettingsIcon } from './components/icons';
 import { Avatar } from './components/ui';
 import { useToast } from './components/Toast';
-import { colors, spacing, radius } from './theme';
+import { radius, spacing, type ColorTokens } from './theme';
 import { api } from './core/api/endpoints';
 import { setForegroundSurface } from './core/push/fcm';
 import type { ConversationSummary } from './core/api/endpoints';
+import { useColors, useThemedStyles } from './ThemeContext';
 
 const NOTIFICATION_POLL_MS = 8000;
 
@@ -36,13 +37,17 @@ export function HomeScreen({
   onOpenDevices,
   onOpenBlocked,
   onOpenSecurity,
+  onOpenPrivacy,
 }: {
   onOpenConversation: (conversation: ConversationSummary) => void;
   onOpenDevices: () => void;
   onOpenBlocked: () => void;
   onOpenSecurity: () => void;
+  onOpenPrivacy: () => void;
 }) {
   const { user, logout } = useSession();
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const { refreshConversations } = useChat();
   const { showToast } = useToast();
   const homeFocused = useIsFocused();
@@ -175,6 +180,14 @@ export function HomeScreen({
               <Text style={styles.sheetItemText}>Security</Text>
             </Pressable>
             <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                onOpenPrivacy();
+              }}
+              style={({ pressed }) => [styles.sheetItem, pressed && styles.sheetItemPressed]}>
+              <Text style={styles.sheetItemText}>Privacy</Text>
+            </Pressable>
+            <Pressable
               onPress={onLogout}
               style={({ pressed }) => [styles.sheetItem, pressed && styles.sheetItemPressed]}>
               <Text style={[styles.sheetItemText, { color: colors.danger }]}>Log out</Text>
@@ -195,10 +208,11 @@ export function HomeScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  return {
   safe: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   brandBar: {
     flexDirection: 'row',
@@ -206,9 +220,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     minHeight: 52,
     paddingHorizontal: 20,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    borderBottomColor: c.border,
   },
   brandSide: {
     width: 32,
@@ -221,7 +235,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 26,
     fontWeight: '800',
-    color: colors.primary,
+    color: c.primary,
     letterSpacing: -0.8,
     textTransform: 'lowercase',
   },
@@ -235,18 +249,18 @@ const styles = StyleSheet.create({
   pageTitle: {
     fontSize: 28,
     fontWeight: '700',
-    color: colors.textPrimary,
+    color: c.textPrimary,
     letterSpacing: -0.7,
     paddingHorizontal: 20,
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
+    borderTopColor: c.border,
     paddingTop: 8,
     paddingBottom: 6,
   },
@@ -264,15 +278,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   tabIconWrapActive: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: c.primarySoft,
   },
   tabLabel: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: colors.textMuted,
+    color: c.textMuted,
   },
   tabLabelActive: {
-    color: colors.primary,
+    color: c.primary,
   },
   sheetBackdrop: {
     flex: 1,
@@ -280,7 +294,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     paddingHorizontal: spacing.lg,
@@ -292,7 +306,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: colors.borderStrong,
+    backgroundColor: c.borderStrong,
     marginBottom: spacing.md,
   },
   sheetItem: {
@@ -301,22 +315,24 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   sheetItemPressed: {
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   sheetItemText: {
     fontSize: 17,
     fontWeight: '600',
-    color: colors.textPrimary,
+    color: c.textPrimary,
   },
   sheetCancel: {
     marginTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
+    borderTopColor: c.border,
   },
   sheetCancelText: {
     fontSize: 17,
     fontWeight: '600',
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
-});
+  };
+}
+

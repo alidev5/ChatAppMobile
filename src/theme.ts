@@ -64,7 +64,7 @@ export const lightColors: ColorTokens = {
   e2eChip: '#F4EDD4',
   e2eChipText: '#6B5B2A',
   dayChip: 'rgba(255,255,255,0.72)',
-  tickSeen: '#5856D6',
+  tickSeen: '#53BDEB',
 };
 
 /**

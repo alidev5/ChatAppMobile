@@ -9,7 +9,9 @@ import { Avatar, EmptyState } from '../../components/ui';
 import { CheckCircle } from '../../components/CheckCircle';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ChatIcon, CloseIcon, TrashIcon } from '../../components/icons';
-import { colors, spacing, typography } from '../../theme';
+import { radius, spacing, type ColorTokens, makeTypography } from '../../theme';
+import { useColors, useThemedStyles } from '../../ThemeContext';
+import { useHideOnline } from '../../core/privacy';
 import type { ConversationSummary } from '../../core/api/endpoints';
 
 function formatTime(iso: string | null): string {
@@ -45,6 +47,9 @@ export function ConversationsScreen({
 }) {
   const { conversations, refreshConversations, deleteConversations } = useChat();
   const { user } = useSession();
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
+  const hideOnline = useHideOnline();
   const [refreshing, setRefreshing] = useState(false);
   const [onlineByUser, setOnlineByUser] = useState<Record<string, boolean>>({});
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -172,7 +177,7 @@ export function ConversationsScreen({
         }
         renderItem={({ item }) => {
           const name = item.otherUsername || '?';
-          const isOnline = !!(item.otherUsername && onlineByUser[item.otherUsername]);
+          const isOnline = !hideOnline && !!(item.otherUsername && onlineByUser[item.otherUsername]);
           const unread = item.unreadCount || 0;
           const mine = !!(item.lastMessage && String(item.lastMessage.senderId) === String(user?.id));
           const showTicks = !selecting && mine;
@@ -210,7 +215,7 @@ export function ConversationsScreen({
                 </View>
                 <View style={styles.rowBottom}>
                   {showTicks ? (
-                    <ReceiptTicks status={item.lastMessage?.status} size={16} />
+                    <ReceiptTicks status={item.lastMessage?.status} size={13} />
                   ) : null}
                   <Text
                     style={[styles.rowPreview, unread > 0 && styles.rowPreviewUnread]}
@@ -247,17 +252,19 @@ export function ConversationsScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(c: ColorTokens) {
+  const typography = makeTypography(c);
+  return {
   wrap: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   selectBar: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: c.primarySoft,
     gap: spacing.sm,
   },
   selectIconBtn: {
@@ -270,11 +277,11 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 17,
     fontWeight: '700',
-    color: colors.textPrimary,
+    color: c.textPrimary,
   },
   list: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   row: {
     flexDirection: 'row',
@@ -283,13 +290,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 11,
     gap: spacing.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   rowSelected: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: c.primarySoft,
   },
   rowPressed: {
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   checkWrap: {
     marginRight: 2,
@@ -304,9 +311,9 @@ const styles = StyleSheet.create({
     width: 13,
     height: 13,
     borderRadius: 7,
-    backgroundColor: colors.success,
+    backgroundColor: c.success,
     borderWidth: 2.5,
-    borderColor: colors.surface,
+    borderColor: c.surface,
   },
   rowBody: {
     flex: 1,
@@ -314,7 +321,7 @@ const styles = StyleSheet.create({
   },
   rowBodyBorder: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    borderBottomColor: c.border,
     paddingBottom: 12,
   },
   rowTop: {
@@ -335,7 +342,7 @@ const styles = StyleSheet.create({
     ...typography.small,
   },
   rowTimeUnread: {
-    color: colors.primary,
+    color: c.primary,
     fontWeight: '700',
   },
   rowBottom: {
@@ -353,7 +360,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   rowPreviewUnread: {
-    color: colors.textPrimary,
+    color: c.textPrimary,
     fontWeight: '600',
   },
   badge: {
@@ -361,7 +368,7 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 10,
     paddingHorizontal: 6,
-    backgroundColor: colors.primary,
+    backgroundColor: c.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -370,4 +377,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-});
+  };
+}
+

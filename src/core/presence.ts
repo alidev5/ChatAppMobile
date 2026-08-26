@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { api } from './api/endpoints';
 import { onPresence } from './socket';
+import { useHideLastSeen, useHideOnline } from './privacy';
 
 export function usePeerPresence(otherUserId?: string | null, otherUsername?: string) {
   const [online, setOnline] = useState(false);
   const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
   const [peerUserId, setPeerUserId] = useState<string | null>(otherUserId || null);
+  const hideOnline = useHideOnline();
+  const hideLastSeen = useHideLastSeen();
 
   useEffect(() => {
     setPeerUserId(otherUserId || null);
@@ -52,5 +55,9 @@ export function usePeerPresence(otherUserId?: string | null, otherUsername?: str
     );
   }, [peerUserId]);
 
-  return { online, lastSeenAt, peerUserId };
+  return {
+    online: hideOnline ? false : online,
+    lastSeenAt: hideLastSeen ? null : lastSeenAt,
+    peerUserId,
+  };
 }

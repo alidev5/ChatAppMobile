@@ -66,8 +66,13 @@ import {
   displayMediaUri,
   isUnlockingMedia,
 } from '../../core/media/saveToDevice';
-import { colors, radius, spacing } from '../../theme';
+import { radius, spacing, type ColorTokens } from '../../theme';
+import { useColors, useThemedStyles } from '../../ThemeContext';
 import { MediaViewer, OpeningOverlay, openDocument, isVisualMedia } from './MediaViewer';
+
+function useChatStyles() {
+  return useThemedStyles(makeChatStyles);
+}
 
 function formatClock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -127,6 +132,7 @@ function ProgressLine({
   trackColor?: string;
 }) {
   const pct = progressPct(ratio);
+  const styles = useChatStyles();
   return (
     <View style={[styles.progressTrack, trackColor ? { backgroundColor: trackColor } : null]}>
       <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: color || '#fff' }]} />
@@ -213,6 +219,8 @@ function QuoteBlock({
   myUsername?: string;
   onPress?: () => void;
 }) {
+  const colors = useColors();
+  const styles = useChatStyles();
   const quotingSelf = replyTo.senderUsername === 'You' || (!!myUsername && replyTo.senderUsername === myUsername);
   const name = quotingSelf ? 'You' : replyTo.senderUsername;
   const barColor = quotingSelf
@@ -258,6 +266,8 @@ function SwipeToReply({
   onReply: () => void;
   children: React.ReactNode;
 }) {
+  const colors = useColors();
+  const styles = useChatStyles();
   const tx = useRef(new Animated.Value(0)).current;
   const onReplyRef = useRef(onReply);
   onReplyRef.current = onReply;
@@ -314,6 +324,7 @@ function BubbleStamp({
   pending?: boolean;
   failed?: boolean;
 }) {
+  const styles = useChatStyles();
   return (
     <View style={styles.bubbleStamp}>
       {edited ? (
@@ -327,8 +338,8 @@ function BubbleStamp({
           status={status}
           pending={pending}
           failed={failed}
-          size={15}
-          light={isMine}
+          size={13}
+          onDark={isMine}
         />
       ) : null}
     </View>
@@ -342,6 +353,8 @@ function ChipDownloadButton({
   message: LocalMessage;
   light?: boolean;
 }) {
+  const colors = useColors();
+  const styles = useChatStyles();
   const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(() => isSavedToPhone(message));
@@ -399,6 +412,7 @@ function MediaThumb({
   canRetry?: boolean;
   isMine?: boolean;
 }) {
+  const styles = useChatStyles();
   const uri = mediaUri(message);
   const isVideo = message.type === 'video' || (message.mediaMimeType || '').startsWith('video/');
   const showSpinner = !!(message.pending || message.uploading || isUnlockingMedia(message));
@@ -460,6 +474,8 @@ function FileChip({
   onOpen: () => void;
   onRetry: () => void;
 }) {
+  const colors = useColors();
+  const styles = useChatStyles();
   const canRetry = isMine && !!message.failed;
   const unlocking = isUnlockingMedia(message);
   const verb = transferVerb(message, isMine);
@@ -519,6 +535,8 @@ export function ChatScreen({
   onBack: () => void;
 }) {
   const { user } = useSession();
+  const colors = useColors();
+  const styles = useChatStyles();
   const {
     conversations,
     messagesFor,
@@ -1625,10 +1643,11 @@ export function ChatScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function makeChatStyles(c: ColorTokens) {
+  return {
   safe: {
     flex: 1,
-    backgroundColor: colors.chatWash,
+    backgroundColor: c.chatWash,
   },
   header: {
     flexDirection: 'row',
@@ -1636,14 +1655,14 @@ const styles = StyleSheet.create({
     minHeight: 52,
     paddingHorizontal: 20,
     paddingVertical: spacing.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    borderBottomColor: c.border,
     gap: spacing.sm,
   },
   headerSelecting: {
-    backgroundColor: colors.primarySoft,
-    borderBottomColor: colors.primarySoftBorder,
+    backgroundColor: c.primarySoft,
+    borderBottomColor: c.primarySoftBorder,
   },
   selectCheck: {
     marginRight: 8,
@@ -1657,17 +1676,17 @@ const styles = StyleSheet.create({
   },
   selectionCancel: {
     fontSize: 20,
-    color: colors.textPrimary,
+    color: c.textPrimary,
   },
   selectionCount: {
     fontSize: 16,
     fontWeight: '700',
-    color: colors.textPrimary,
+    color: c.textPrimary,
   },
   selectionActionText: {
     fontSize: 14,
     fontWeight: '700',
-    color: colors.primary,
+    color: c.primary,
   },
   avatarWrap: {
     position: 'relative',
@@ -1679,9 +1698,9 @@ const styles = StyleSheet.create({
     width: 11,
     height: 11,
     borderRadius: 6,
-    backgroundColor: colors.success,
+    backgroundColor: c.success,
     borderWidth: 2,
-    borderColor: colors.surface,
+    borderColor: c.surface,
   },
   headerNameRow: {
     flexDirection: 'row',
@@ -1691,19 +1710,19 @@ const styles = StyleSheet.create({
   headerName: {
     fontSize: 17,
     fontWeight: '700',
-    color: colors.textPrimary,
+    color: c.textPrimary,
     letterSpacing: -0.3,
     maxWidth: '86%',
   },
   headerPresence: {
     fontSize: 12,
-    color: colors.textMuted,
+    color: c.textMuted,
     marginTop: 1,
   },
   messages: {
     flex: 1,
     paddingHorizontal: spacing.md,
-    backgroundColor: colors.chatWash,
+    backgroundColor: c.chatWash,
   },
   e2eChip: {
     alignSelf: 'center',
@@ -1711,7 +1730,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    backgroundColor: colors.e2eChip,
+    backgroundColor: c.e2eChip,
     borderRadius: radius.full,
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -1721,7 +1740,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12.5,
     lineHeight: 17,
-    color: colors.e2eChipText,
+    color: c.e2eChipText,
     fontWeight: '500',
   },
   dayWrap: {
@@ -1735,7 +1754,7 @@ const styles = StyleSheet.create({
   dayText: {
     fontSize: 12,
     fontWeight: '600',
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   bubbleRow: {
     marginTop: 3,
@@ -1785,7 +1804,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.18)',
   },
   quoteTheirs: {
-    backgroundColor: colors.surfaceLow,
+    backgroundColor: c.surfaceLow,
   },
   quoteBar: {
     width: 3,
@@ -1806,7 +1825,7 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.85)',
   },
   quotePreviewTheirs: {
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   bubble: {
     maxWidth: '80%',
@@ -1823,19 +1842,19 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   bubbleMine: {
-    backgroundColor: colors.bubbleSent,
+    backgroundColor: c.bubbleSent,
     borderBottomRightRadius: 4,
   },
   bubbleTheirs: {
-    backgroundColor: colors.bubbleReceived,
+    backgroundColor: c.bubbleReceived,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderColor: c.border,
     borderBottomLeftRadius: 4,
   },
   bubbleFailed: {
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     borderWidth: 1,
-    borderColor: colors.danger,
+    borderColor: c.danger,
   },
   bubbleTextMine: {
     color: '#fff',
@@ -1843,7 +1862,7 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   bubbleTextTheirs: {
-    color: colors.textPrimary,
+    color: c.textPrimary,
     fontSize: 15,
     lineHeight: 21,
   },
@@ -1854,7 +1873,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     overflow: 'hidden',
     marginBottom: 4,
-    backgroundColor: colors.border,
+    backgroundColor: c.border,
   },
   mediaImage: {
     width: '100%',
@@ -1913,7 +1932,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: c.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1921,7 +1940,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.45)',
   },
   chipDownloadGlyph: {
-    color: colors.primary,
+    color: c.primary,
     fontSize: 18,
     fontWeight: '800',
     marginTop: -1,
@@ -1944,13 +1963,13 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.12)',
   },
   fileChipTheirs: {
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   fileIconWrap: {
     width: 36,
     height: 36,
     borderRadius: radius.sm,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: c.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1961,7 +1980,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
   },
   fileRetry: {
-    color: colors.danger,
+    color: c.danger,
     fontSize: 12,
     fontWeight: '600',
     marginTop: 4,
@@ -1974,7 +1993,7 @@ const styles = StyleSheet.create({
   directLabelTheirs: {
     marginTop: 4,
     fontSize: 11,
-    color: colors.textMuted,
+    color: c.textMuted,
   },
   metaRow: {
     flexDirection: 'row',
@@ -2005,20 +2024,20 @@ const styles = StyleSheet.create({
   },
   bubbleMeta: {
     fontSize: 11,
-    color: colors.textMuted,
+    color: c.textMuted,
     fontWeight: '500',
   },
   bubbleMetaMine: {
     color: 'rgba(255,255,255,0.72)',
   },
   bubbleMetaTheirs: {
-    color: colors.textMuted,
+    color: c.textMuted,
   },
   metaMine: {
-    color: colors.textMuted,
+    color: c.textMuted,
   },
   metaTheirs: {
-    color: colors.textMuted,
+    color: c.textMuted,
   },
   deletedText: {
     fontStyle: 'italic',
@@ -2027,7 +2046,7 @@ const styles = StyleSheet.create({
   editedLabel: {
     fontSize: 11,
     fontStyle: 'italic',
-    color: colors.textMuted,
+    color: c.textMuted,
   },
   editedLabelMine: {
     color: 'rgba(255,255,255,0.72)',
@@ -2038,12 +2057,12 @@ const styles = StyleSheet.create({
     letterSpacing: -1,
   },
   errorBanner: {
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
   errorText: {
-    color: colors.danger,
+    color: c.danger,
     fontSize: 12.5,
     fontWeight: '500',
   },
@@ -2051,26 +2070,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: colors.primarySoft,
+    backgroundColor: c.primarySoft,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
   editingBannerText: {
-    color: colors.primary,
+    color: c.primary,
     fontSize: 12.5,
     fontWeight: '600',
   },
   editingBannerCancel: {
-    color: colors.primary,
+    color: c.primary,
     fontSize: 12.5,
     fontWeight: '700',
   },
   replyBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
+    borderTopColor: c.border,
     paddingHorizontal: 16,
     paddingVertical: 8,
     gap: 10,
@@ -2079,16 +2098,16 @@ const styles = StyleSheet.create({
     width: 3,
     alignSelf: 'stretch',
     borderRadius: 2,
-    backgroundColor: colors.primary,
+    backgroundColor: c.primary,
   },
   replyBarName: {
     fontSize: 13,
     fontWeight: '700',
-    color: colors.primary,
+    color: c.primary,
   },
   replyBarPreview: {
     fontSize: 12.5,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: 1,
   },
   replyBarClose: {
@@ -2105,17 +2124,17 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
+    borderTopColor: c.border,
   },
   blockedBarText: {
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontSize: 13,
     fontWeight: '500',
   },
   blockedBarAction: {
-    color: colors.primary,
+    color: c.primary,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -2124,9 +2143,9 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     paddingHorizontal: 20,
     paddingVertical: 12,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
+    borderTopColor: c.border,
     gap: spacing.sm,
   },
   attachButton: {
@@ -2135,27 +2154,27 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surfaceLow,
+    backgroundColor: c.surfaceLow,
   },
   composerInput: {
     flex: 1,
     minHeight: 52,
     maxHeight: 120,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: c.border,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.lg,
     paddingTop: 14,
     paddingBottom: 14,
     fontSize: 15,
-    color: colors.textPrimary,
+    color: c.textPrimary,
   },
   sendButton: {
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: colors.primary,
+    backgroundColor: c.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2165,7 +2184,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     paddingHorizontal: spacing.lg,
@@ -2177,13 +2196,13 @@ const styles = StyleSheet.create({
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: colors.borderStrong,
+    backgroundColor: c.borderStrong,
     marginBottom: spacing.md,
   },
   sheetTitle: {
     fontSize: 13,
     fontWeight: '600',
-    color: colors.textMuted,
+    color: c.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.6,
     marginBottom: spacing.sm,
@@ -2198,32 +2217,32 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   sheetItemPressed: {
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   sheetItemText: {
     fontSize: 17,
     fontWeight: '600',
-    color: colors.textPrimary,
+    color: c.textPrimary,
   },
   sheetItemHint: {
     marginTop: 4,
     fontSize: 12,
-    color: colors.textMuted,
+    color: c.textMuted,
   },
   sheetCancel: {
     marginTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
+    borderTopColor: c.border,
   },
   sheetCancelText: {
     fontSize: 17,
     fontWeight: '600',
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   searchBackdrop: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: c.background,
   },
   searchPanel: {
     flex: 1,
@@ -2234,48 +2253,50 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    borderBottomColor: c.border,
   },
   searchInput: {
     flex: 1,
     height: 52,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: c.border,
     paddingHorizontal: spacing.lg,
     fontSize: 15,
-    color: colors.textPrimary,
+    color: c.textPrimary,
   },
   searchCancel: {
-    color: colors.primary,
+    color: c.primary,
     fontSize: 15,
     fontWeight: '600',
   },
   searchEmpty: {
     textAlign: 'center',
-    color: colors.textMuted,
+    color: c.textMuted,
     marginTop: spacing.xl,
     fontSize: 14,
   },
   searchResultRow: {
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderColor: c.border,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
   searchResultMeta: {
     fontSize: 11.5,
-    color: colors.textMuted,
+    color: c.textMuted,
     fontWeight: '600',
     marginBottom: 4,
   },
   searchResultText: {
     fontSize: 14,
-    color: colors.textPrimary,
+    color: c.textPrimary,
   },
-});
+  };
+}
+
