@@ -154,6 +154,8 @@ export function SignupScreen({
         secureTextEntry={!showConfirm}
         placeholder="Repeat your password"
         error={confirm && confirm !== password ? "Passwords don't match" : null}
+        hint={confirm && confirm === password ? 'Passwords match' : null}
+        hintColor={colors.success}
         rightElement={
           <Pressable onPress={() => setShowConfirm(v => !v)} hitSlop={10}>
             <Text style={styles.toggle}>{showConfirm ? 'Hide' : 'Show'}</Text>

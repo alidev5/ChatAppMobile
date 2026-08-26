@@ -128,7 +128,7 @@ export function HomeScreen({
         ) : tab === 'friends' ? (
           <FriendsScreen onOpenConversation={onOpenConversation} />
         ) : (
-          <SearchScreen />
+          <SearchScreen onOpenConversation={onOpenConversation} />
         )}
       </View>
 

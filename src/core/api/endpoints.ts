@@ -223,6 +223,9 @@ export const api = {
       { email }
     ),
 
+  verifyResetOtp: (email: string, otp: string) =>
+    publicPost<{ ok: boolean }>('/auth/verify-reset-otp', { email, otp }),
+
   resetPassword: (email: string, otp: string, newPassword: string) =>
     publicPost<{ ok: boolean; message: string }>('/auth/reset-password', {
       email,
