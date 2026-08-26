@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   AppState,
   FlatList,
   Image,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   PermissionsAndroid,
   Platform,
   Pressable,
@@ -27,7 +29,7 @@ import { useChat, LocalMessage } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { p2pTransferIdFromUrl, isIncomingP2p } from '../../core/p2p/types';
 import { ReceiptTicks } from '../../core/chat/ticks';
-import { api, ChatMessage } from '../../core/api/endpoints';
+import { api, ChatMessage, QuotedReply } from '../../core/api/endpoints';
 import {
   isSocketConnected,
   onSocketConnect,
@@ -45,6 +47,7 @@ import {
   ChevronLeftIcon,
   CloseIcon,
   DirectIcon,
+  ReplyIcon,
   FileIcon,
   LockIcon,
   MoreIcon,
@@ -176,6 +179,160 @@ function buildRows(messages: LocalMessage[], myId: string | undefined): Row[] {
   }
   // Inverted list renders bottom-up.
   return rows.reverse();
+}
+
+function quoteFromMessage(
+  message: LocalMessage,
+  myId: string | undefined,
+  myUsername: string,
+  otherUsername: string
+): QuotedReply {
+  const mine = String(message.senderId) === String(myId);
+  let preview = 'Message';
+  if (message.deletedAt) preview = 'Deleted message';
+  else if (message.type === 'image') preview = 'Photo';
+  else if (message.type === 'video') preview = 'Video';
+  else if (message.type === 'file') preview = message.mediaName || 'File';
+  else preview = String(message.content || '').replace(/\s+/g, ' ').trim() || 'Message';
+  return {
+    messageId: message.id,
+    senderUsername: mine ? myUsername : otherUsername,
+    type: message.type || 'text',
+    preview: preview.slice(0, 200),
+  };
+}
+
+function QuoteBlock({
+  replyTo,
+  isMine,
+  myUsername,
+  onPress,
+}: {
+  replyTo: QuotedReply;
+  isMine: boolean;
+  myUsername?: string;
+  onPress?: () => void;
+}) {
+  const quotingSelf = replyTo.senderUsername === 'You' || (!!myUsername && replyTo.senderUsername === myUsername);
+  const name = quotingSelf ? 'You' : replyTo.senderUsername;
+  const barColor = quotingSelf
+    ? isMine
+      ? 'rgba(255,255,255,0.9)'
+      : colors.success
+    : isMine
+      ? '#C4C2FF'
+      : colors.primary;
+  const nameColor = quotingSelf
+    ? isMine
+      ? '#fff'
+      : colors.success
+    : isMine
+      ? '#E8E7FF'
+      : colors.primary;
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      style={[styles.quoteBox, isMine ? styles.quoteMine : styles.quoteTheirs]}>
+      <View style={[styles.quoteBar, { backgroundColor: barColor }]} />
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.quoteName, { color: nameColor }]} numberOfLines={1}>
+          {name}
+        </Text>
+        <Text
+          style={[styles.quotePreview, isMine ? styles.quotePreviewMine : styles.quotePreviewTheirs]}
+          numberOfLines={2}>
+          {replyTo.preview}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function SwipeToReply({
+  enabled,
+  onReply,
+  children,
+}: {
+  enabled: boolean;
+  onReply: () => void;
+  children: React.ReactNode;
+}) {
+  const tx = useRef(new Animated.Value(0)).current;
+  const onReplyRef = useRef(onReply);
+  onReplyRef.current = onReply;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const pan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) =>
+        enabledRef.current && g.dx > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.35,
+      onPanResponderMove: (_, g) => {
+        tx.setValue(Math.max(0, Math.min(g.dx, 72)));
+      },
+      onPanResponderRelease: (_, g) => {
+        if (g.dx > 48 || g.vx > 0.55) onReplyRef.current();
+        Animated.spring(tx, { toValue: 0, useNativeDriver: true, friction: 7 }).start();
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(tx, { toValue: 0, useNativeDriver: true, friction: 7 }).start();
+      },
+    })
+  ).current;
+  const iconOpacity = tx.interpolate({
+    inputRange: [0, 28, 52],
+    outputRange: [0, 0.55, 1],
+    extrapolate: 'clamp',
+  });
+  if (!enabled) return <>{children}</>;
+  return (
+    <View>
+      <Animated.View style={[styles.swipeReplyIcon, { opacity: iconOpacity }]} pointerEvents="none">
+        <ReplyIcon color={colors.primary} size={18} />
+      </Animated.View>
+      <Animated.View style={{ transform: [{ translateX: tx }] }} {...pan.panHandlers}>
+        {children}
+      </Animated.View>
+    </View>
+  );
+}
+
+function BubbleStamp({
+  isMine,
+  timeLabel,
+  edited,
+  showTicks,
+  status,
+  pending,
+  failed,
+}: {
+  isMine: boolean;
+  timeLabel: string;
+  edited?: boolean;
+  showTicks: boolean;
+  status?: LocalMessage['status'];
+  pending?: boolean;
+  failed?: boolean;
+}) {
+  return (
+    <View style={styles.bubbleStamp}>
+      {edited ? (
+        <Text style={[styles.editedLabel, isMine && styles.editedLabelMine]}>edited</Text>
+      ) : null}
+      <Text style={[styles.bubbleMeta, isMine ? styles.bubbleMetaMine : styles.bubbleMetaTheirs]}>
+        {timeLabel}
+      </Text>
+      {showTicks ? (
+        <ReceiptTicks
+          status={status}
+          pending={pending}
+          failed={failed}
+          size={15}
+          light={isMine}
+        />
+      ) : null}
+    </View>
+  );
 }
 
 function ChipDownloadButton({
@@ -402,6 +559,11 @@ export function ChatScreen({
   const [searching, setSearching] = useState(false);
   const [viewerMessage, setViewerMessage] = useState<LocalMessage | null>(null);
   const [openingFile, setOpeningFile] = useState(false);
+  const [replyTo, setReplyTo] = useState<QuotedReply | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const listRef = useRef<FlatList<Row>>(null);
+  const highlightAnim = useRef(new Animated.Value(0)).current;
+  const inputRef = useRef<TextInput>(null);
   const hasMoreRef = useRef(true);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peerTypingClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -409,6 +571,8 @@ export function ChatScreen({
 
   const messages = messagesFor(conversationId);
   const rows = buildRows(messages, user?.id);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const selectionMode = selectedIds.length > 0;
 
   const selectedMessages = useMemo(
@@ -431,6 +595,12 @@ export function ChatScreen({
     String(selectedMessages[0].senderId) === String(user?.id) &&
     selectedMessages[0].type === 'text' &&
     !selectedMessages[0].deletedAt;
+
+  useEffect(() => {
+    setReplyTo(null);
+    setHighlightId(null);
+    setEditingMessageId(null);
+  }, [conversationId]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
@@ -547,6 +717,86 @@ export function ChatScreen({
     }
   }, [conversationId, loadOlderMessages, loadingOlder]);
 
+  const findQuotedIndex = useCallback((messageId: string) => {
+    return rowsRef.current.findIndex(
+      r =>
+        r.type === 'message' &&
+        (r.message.id === messageId || r.message.clientMsgId === messageId)
+    );
+  }, []);
+
+  const flashQuoted = useCallback(
+    (messageId: string) => {
+      setHighlightId(messageId);
+      highlightAnim.stopAnimation();
+      highlightAnim.setValue(0);
+      Animated.sequence([
+        Animated.timing(highlightAnim, {
+          toValue: 1,
+          duration: 180,
+          useNativeDriver: false,
+        }),
+        Animated.delay(900),
+        Animated.timing(highlightAnim, {
+          toValue: 0,
+          duration: 500,
+          useNativeDriver: false,
+        }),
+      ]).start(({ finished }) => {
+        if (finished) setHighlightId(null);
+      });
+    },
+    [highlightAnim]
+  );
+
+  const jumpToQuoted = useCallback(
+    async (messageId?: string | null) => {
+      if (!messageId || selectedIds.length > 0) return;
+      let index = findQuotedIndex(messageId);
+      let guard = 0;
+      while (index < 0 && hasMoreRef.current && guard < 10) {
+        guard += 1;
+        try {
+          const more = await loadOlderMessages(conversationId);
+          if (!more) hasMoreRef.current = false;
+        } catch {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+        index = findQuotedIndex(messageId);
+      }
+      if (index < 0) return;
+      const go = () => {
+        try {
+          listRef.current?.scrollToIndex({
+            index,
+            animated: true,
+            viewPosition: 0.42,
+          });
+        } catch {
+          // onScrollToIndexFailed retries
+        }
+      };
+      requestAnimationFrame(go);
+      setTimeout(go, 80);
+      flashQuoted(messageId);
+    },
+    [conversationId, findQuotedIndex, flashQuoted, loadOlderMessages, selectedIds.length]
+  );
+
+  const startReply = (message: LocalMessage) => {
+    if (message.deletedAt || selectionMode || !user) return;
+    setEditingMessageId(null);
+    setReplyTo(quoteFromMessage(message, user.id, user.username, otherUsername));
+    setTimeout(() => inputRef.current?.focus(), 40);
+  };
+
+  const takeReply = () => {
+    const q = replyTo;
+    setReplyTo(null);
+    return q;
+  };
+
   const emitTyping = (text: string) => {
     setDraft(text);
     if (!text.trim()) {
@@ -592,7 +842,7 @@ export function ChatScreen({
       return;
     }
     try {
-      await send(conversationId, content);
+      await send(conversationId, content, { replyTo: takeReply() });
     } catch {
       setSendError('Message failed to send');
     }
@@ -623,12 +873,16 @@ export function ChatScreen({
     const isVideo = mediaType === 'video';
     const ext = isVideo ? 'mp4' : 'jpg';
     try {
-      await sendLocalMedia(conversationId, {
-        type: isVideo ? 'video' : 'image',
-        localUri: asset.uri,
-        mediaName: asset.fileName || `${isVideo ? 'video' : 'photo'}_${Date.now()}.${ext}`,
-        mediaMimeType: asset.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
-      });
+      await sendLocalMedia(
+        conversationId,
+        {
+          type: isVideo ? 'video' : 'image',
+          localUri: asset.uri,
+          mediaName: asset.fileName || `${isVideo ? 'video' : 'photo'}_${Date.now()}.${ext}`,
+          mediaMimeType: asset.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+        },
+        { replyTo: takeReply() }
+      );
     } catch {
       setSendError('Upload failed');
     }
@@ -648,12 +902,16 @@ export function ChatScreen({
         local && local.status === 'success' ? local.localUri : doc.uri;
       if (!uri) return;
       const mime = guessMime(doc.name, doc.type);
-      await sendLocalMedia(conversationId, {
-        type: mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file',
-        localUri: uri,
-        mediaName: doc.name || `file_${Date.now()}`,
-        mediaMimeType: mime,
-      });
+      await sendLocalMedia(
+        conversationId,
+        {
+          type: mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file',
+          localUri: uri,
+          mediaName: doc.name || `file_${Date.now()}`,
+          mediaMimeType: mime,
+        },
+        { replyTo: takeReply() }
+      );
     } catch (err) {
       if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) return;
       setSendError('File pick failed');
@@ -714,12 +972,16 @@ export function ChatScreen({
     const asset = result.assets[0];
     if (!asset.uri) return;
     try {
-      await sendLocalMedia(conversationId, {
-        type: 'image',
-        localUri: asset.uri,
-        mediaName: asset.fileName || `photo_${Date.now()}.jpg`,
-        mediaMimeType: asset.type || 'image/jpeg',
-      });
+      await sendLocalMedia(
+        conversationId,
+        {
+          type: 'image',
+          localUri: asset.uri,
+          mediaName: asset.fileName || `photo_${Date.now()}.jpg`,
+          mediaMimeType: asset.type || 'image/jpeg',
+        },
+        { replyTo: takeReply() }
+      );
     } catch {
       setSendError('Upload failed');
     }
@@ -776,6 +1038,7 @@ export function ChatScreen({
     const msg = selectedMessages[0];
     if (!msg) return;
     setEditingMessageId(msg.id);
+    setReplyTo(null);
     setDraft(msg.content || '');
     clearSelection();
   };
@@ -915,12 +1178,24 @@ export function ChatScreen({
         behavior="padding"
         keyboardVerticalOffset={0}>
         <FlatList
+          ref={listRef}
           style={styles.messages}
           data={rows}
           inverted
+          extraData={`${highlightId || ''}-${replyTo?.messageId || ''}`}
           keyExtractor={row => (row.type === 'day' ? row.key : row.message.id)}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.4}
+          keyboardShouldPersistTaps="handled"
+          onScrollToIndexFailed={info => {
+            setTimeout(() => {
+              listRef.current?.scrollToIndex({
+                index: info.index,
+                animated: true,
+                viewPosition: 0.42,
+              });
+            }, 250);
+          }}
           contentContainerStyle={{ paddingVertical: spacing.md }}
           ListFooterComponent={
             <View style={styles.e2eChip}>
@@ -949,94 +1224,124 @@ export function ChatScreen({
                 (message.mediaMimeType || '').startsWith('image/') ||
                 (message.mediaMimeType || '').startsWith('video/'));
             const isFile = !isDeleted && message.type === 'file' && !isMediaVisual;
+            const timeLabel = message.failed
+              ? 'Failed'
+              : message.pending || message.uploading
+              ? `${transferVerb(message, isMine)}…`
+              : formatClock(message.createdAt);
+            const highlighted =
+              highlightId === message.id || highlightId === message.clientMsgId;
+            const rowHighlight = highlighted
+              ? {
+                  backgroundColor: highlightAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: ['rgba(88,86,214,0)', 'rgba(88,86,214,0.28)'],
+                  }),
+                }
+              : null;
 
             return (
-              <Pressable
-                onPress={() => onMessagePress(message)}
-                onLongPress={() => onMessageLongPress(message)}
-                delayLongPress={350}
-                style={[
-                  styles.bubbleRow,
-                  isFirstOfGroup && { marginTop: spacing.md },
-                  isSelected && styles.bubbleRowSelected,
-                ]}>
-                {selectionMode ? (
-                  <View style={styles.selectCheck}>
-                    <CheckCircle checked={isSelected} size={22} />
-                  </View>
-                ) : null}
-                <View style={[styles.bubbleSlot, isMine ? styles.bubbleSlotMine : styles.bubbleSlotTheirs]}>
-                <View
+              <SwipeToReply
+                enabled={!selectionMode && !isDeleted && !message.failed && !message.pending}
+                onReply={() => startReply(message)}>
+                <Animated.View
                   style={[
-                    styles.bubble,
-                    isMine ? styles.bubbleMine : styles.bubbleTheirs,
-                    isMediaVisual && styles.bubbleMedia,
-                    message.pending && !isMediaVisual && { opacity: 0.6 },
-                    message.failed && !isMediaVisual && styles.bubbleFailed,
+                    styles.bubbleRow,
+                    isFirstOfGroup && { marginTop: spacing.md },
+                    isSelected && styles.bubbleRowSelected,
+                    rowHighlight,
                   ]}>
-                  {isDeleted ? (
-                    <Text
-                      style={[
-                        isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
-                        styles.deletedText,
-                      ]}>
-                      This message was deleted
-                    </Text>
-                  ) : null}
-                  {!isDeleted && isMediaVisual ? (
-                    <MediaThumb
-                      message={message}
-                      isMine={isMine}
-                      canRetry={isMine}
-                      onRetry={() => retryMessage(message.clientMsgId)}
-                      onOpen={() => (selectionMode ? toggleSelect(message.id) : openMediaUrl(message))}
-                    />
-                  ) : null}
-                  {!isDeleted && isFile ? (
-                    <FileChip
-                      message={message}
-                      isMine={isMine}
-                      onRetry={() => retryMessage(message.clientMsgId)}
-                      onOpen={() => (selectionMode ? toggleSelect(message.id) : openMediaUrl(message))}
-                    />
-                  ) : null}
-                  {!isDeleted && message.content && message.type === 'text' ? (
-                    <Text style={isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs}>
-                      {message.content}
-                    </Text>
-                  ) : null}
-                  {!isDeleted && message.content && message.type !== 'text' ? (
-                    <Text
-                      style={[
-                        isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
-                        { marginTop: 4 },
-                      ]}>
-                      {message.content}
-                    </Text>
-                  ) : null}
-                </View>
-                <View style={[styles.metaRow, isMine ? styles.metaRowMine : styles.metaRowTheirs]}>
-                    {!isDeleted && message.editedAt ? (
-                      <Text style={styles.editedLabel}>edited</Text>
+                  <Pressable
+                    onPress={() => onMessagePress(message)}
+                    onLongPress={() => onMessageLongPress(message)}
+                    delayLongPress={350}
+                    style={styles.bubblePress}>
+                    {selectionMode ? (
+                      <View style={styles.selectCheck}>
+                        <CheckCircle checked={isSelected} size={22} />
+                      </View>
                     ) : null}
-                    <Text style={styles.bubbleMeta}>
-                      {message.failed
-                        ? 'Failed'
-                        : message.pending || message.uploading
-                        ? `${transferVerb(message, isMine)}…`
-                        : formatClock(message.createdAt)}
-                    </Text>
-                    {showTicks ? (
-                      <ReceiptTicks
-                        status={message.status}
-                        pending={message.pending}
-                        failed={message.failed}
-                        size={16}
-                      />
-                    ) : null}
-                  </View>
-                </View>
-              </Pressable>
+                    <View
+                      style={[
+                        styles.bubbleSlot,
+                        isMine ? styles.bubbleSlotMine : styles.bubbleSlotTheirs,
+                      ]}>
+                      <View
+                        style={[
+                          styles.bubble,
+                          isMine ? styles.bubbleMine : styles.bubbleTheirs,
+                          isMediaVisual && styles.bubbleMedia,
+                          message.pending && !isMediaVisual && { opacity: 0.6 },
+                          message.failed && !isMediaVisual && styles.bubbleFailed,
+                        ]}>
+                        {!isDeleted && message.replyTo ? (
+                          <QuoteBlock
+                            replyTo={message.replyTo}
+                            isMine={isMine}
+                            myUsername={user?.username}
+                            onPress={() => jumpToQuoted(message.replyTo?.messageId)}
+                          />
+                        ) : null}
+                        {isDeleted ? (
+                          <Text
+                            style={[
+                              isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
+                              styles.deletedText,
+                            ]}>
+                            This message was deleted
+                          </Text>
+                        ) : null}
+                        {!isDeleted && isMediaVisual ? (
+                          <MediaThumb
+                            message={message}
+                            isMine={isMine}
+                            canRetry={isMine}
+                            onRetry={() => retryMessage(message.clientMsgId)}
+                            onOpen={() =>
+                              selectionMode ? toggleSelect(message.id) : openMediaUrl(message)
+                            }
+                          />
+                        ) : null}
+                        {!isDeleted && isFile ? (
+                          <FileChip
+                            message={message}
+                            isMine={isMine}
+                            onRetry={() => retryMessage(message.clientMsgId)}
+                            onOpen={() =>
+                              selectionMode ? toggleSelect(message.id) : openMediaUrl(message)
+                            }
+                          />
+                        ) : null}
+                        {!isDeleted && message.content && message.type === 'text' ? (
+                          <Text style={isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs}>
+                            {message.content}
+                          </Text>
+                        ) : null}
+                        {!isDeleted && message.content && message.type !== 'text' ? (
+                          <Text
+                            style={[
+                              isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
+                              { marginTop: 4 },
+                            ]}>
+                            {message.content}
+                          </Text>
+                        ) : null}
+                        <View style={styles.stampRow}>
+                          <BubbleStamp
+                            isMine={isMine}
+                            timeLabel={timeLabel}
+                            edited={!isDeleted && !!message.editedAt}
+                            showTicks={showTicks}
+                            status={message.status}
+                            pending={message.pending}
+                            failed={message.failed}
+                          />
+                        </View>
+                      </View>
+                    </View>
+                  </Pressable>
+                </Animated.View>
+              </SwipeToReply>
             );
           }}
         />
@@ -1052,6 +1357,23 @@ export function ChatScreen({
             <Text style={styles.editingBannerText}>Editing message</Text>
             <Pressable onPress={cancelEdit} hitSlop={8}>
               <Text style={styles.editingBannerCancel}>Cancel</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {replyTo && !editingMessageId && canMessage ? (
+          <View style={styles.replyBar}>
+            <View style={styles.replyBarAccent} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.replyBarName} numberOfLines={1}>
+                {replyTo.senderUsername === user?.username ? 'You' : replyTo.senderUsername}
+              </Text>
+              <Text style={styles.replyBarPreview} numberOfLines={1}>
+                {replyTo.preview}
+              </Text>
+            </View>
+            <Pressable onPress={() => setReplyTo(null)} hitSlop={10} style={styles.replyBarClose}>
+              <CloseIcon color={colors.textMuted} size={16} />
             </Pressable>
           </View>
         ) : null}
@@ -1078,6 +1400,7 @@ export function ChatScreen({
               <PlusIcon color={colors.primary} size={22} />
             </Pressable>
             <TextInput
+              ref={inputRef}
               style={styles.composerInput}
               value={draft}
               onChangeText={emitTyping}
@@ -1435,11 +1758,63 @@ const styles = StyleSheet.create({
   bubbleRowSelected: {
     backgroundColor: 'rgba(88,86,214,0.14)',
   },
+  bubblePress: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+  },
+  swipeReplyIcon: {
+    position: 'absolute',
+    left: 10,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    zIndex: 0,
+  },
+  quoteBox: {
+    flexDirection: 'row',
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingRight: 8,
+    paddingLeft: 0,
+    marginBottom: 8,
+    overflow: 'hidden',
+    minWidth: 140,
+  },
+  quoteMine: {
+    backgroundColor: 'rgba(0,0,0,0.18)',
+  },
+  quoteTheirs: {
+    backgroundColor: colors.surfaceLow,
+  },
+  quoteBar: {
+    width: 3,
+    borderRadius: 2,
+    marginRight: 8,
+    marginLeft: 6,
+  },
+  quoteName: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  quotePreview: {
+    fontSize: 12.5,
+    marginTop: 1,
+    lineHeight: 16,
+  },
+  quotePreviewMine: {
+    color: 'rgba(255,255,255,0.85)',
+  },
+  quotePreviewTheirs: {
+    color: colors.textSecondary,
+  },
   bubble: {
     maxWidth: '80%',
+    minWidth: 72,
     borderRadius: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 6,
     position: 'relative',
   },
   bubbleMedia: {
@@ -1616,10 +1991,28 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
     alignSelf: 'flex-start',
   },
+  bubbleStamp: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  stampRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    marginTop: 2,
+    marginLeft: 8,
+  },
   bubbleMeta: {
     fontSize: 11,
     color: colors.textMuted,
     fontWeight: '500',
+  },
+  bubbleMetaMine: {
+    color: 'rgba(255,255,255,0.72)',
+  },
+  bubbleMetaTheirs: {
+    color: colors.textMuted,
   },
   metaMine: {
     color: colors.textMuted,
@@ -1635,6 +2028,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontStyle: 'italic',
     color: colors.textMuted,
+  },
+  editedLabelMine: {
+    color: 'rgba(255,255,255,0.72)',
   },
   ticks: {
     fontSize: 11,
@@ -1668,6 +2064,39 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  replyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 10,
+  },
+  replyBarAccent: {
+    width: 3,
+    alignSelf: 'stretch',
+    borderRadius: 2,
+    backgroundColor: colors.primary,
+  },
+  replyBarName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  replyBarPreview: {
+    fontSize: 12.5,
+    color: colors.textSecondary,
+    marginTop: 1,
+  },
+  replyBarClose: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   blockedBar: {
     flexDirection: 'row',

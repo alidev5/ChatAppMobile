@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, CheckCheck } from 'lucide-react-native';
+import { Text } from 'react-native';
 import type { MessageStatus } from '../api/endpoints';
 import { colors } from '../../theme';
 
@@ -34,17 +34,33 @@ export function ReceiptTicks({
   status,
   pending,
   failed,
-  size = 15,
+  size = 13,
+  light = false,
 }: {
   status?: MessageStatus;
   pending?: boolean;
   failed?: boolean;
   size?: number;
+  light?: boolean;
 }) {
-  const color = failed ? colors.danger : tickColor(status, true, pending);
   if (failed) return null;
-  if (pending || !status || status === 'sent') {
-    return <Check color={color} size={size} strokeWidth={2.4} />;
-  }
-  return <CheckCheck color={color} size={size} strokeWidth={2.4} />;
+  const color = light
+    ? status === 'seen'
+      ? '#FFFFFF'
+      : 'rgba(255,255,255,0.82)'
+    : tickColor(status, true, pending);
+  const mark = pending || !status || status === 'sent' ? '✓' : '✓✓';
+  return (
+    <Text
+      style={{
+        color,
+        fontSize: size,
+        fontWeight: '700',
+        letterSpacing: -1.2,
+        lineHeight: size + 2,
+        includeFontPadding: false,
+      }}>
+      {mark}
+    </Text>
+  );
 }

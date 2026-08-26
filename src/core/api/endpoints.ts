@@ -76,6 +76,14 @@ export type ChatMessage = {
   editedAt?: string | null;
   deletedAt?: string | null;
   canDeleteForEveryone?: boolean;
+  replyTo?: QuotedReply | null;
+};
+
+export type QuotedReply = {
+  messageId: string | null;
+  senderUsername: string;
+  type: MessageType;
+  preview: string;
 };
 
 export type DeleteMessageScope = 'me' | 'everyone';
@@ -119,6 +127,8 @@ export type SendMessagePayload = {
   mediaName?: string | null;
   mediaMimeType?: string | null;
   clientMsgId: string;
+  replyTo?: QuotedReply | null;
+  notifyPreview?: string | null;
 };
 
 export type BlockedUser = {

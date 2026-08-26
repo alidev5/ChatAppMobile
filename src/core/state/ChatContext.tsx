@@ -15,6 +15,7 @@ import {
   DeleteMessageScope,
   MessageStatus,
   MessageType,
+  QuotedReply,
   SendMessagePayload,
 } from '../api/endpoints';
 import {
@@ -72,8 +73,12 @@ type ChatContextValue = {
   messagesFor: (conversationId: string) => LocalMessage[];
   loadMessages: (conversationId: string) => Promise<void>;
   loadOlderMessages: (conversationId: string) => Promise<boolean>;
-  send: (conversationId: string, content: string) => Promise<void>;
-  sendLocalMedia: (conversationId: string, media: LocalMediaInput) => Promise<void>;
+  send: (conversationId: string, content: string, opts?: { replyTo?: QuotedReply | null }) => Promise<void>;
+  sendLocalMedia: (
+    conversationId: string,
+    media: LocalMediaInput,
+    opts?: { replyTo?: QuotedReply | null }
+  ) => Promise<void>;
   sendDirectMedia: (conversationId: string, media: LocalMediaInput & { size: number }) => Promise<void>;
   recordP2pFile: (info: {
     conversationId: string;
@@ -873,7 +878,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
 
   const send = useCallback(
-    async (conversationId: string, content: string) => {
+    async (conversationId: string, content: string, opts?: { replyTo?: QuotedReply | null }) => {
       if (!user) return;
       const clientMsgId = randomClientId();
       const optimistic: LocalMessage = {
@@ -889,12 +894,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         clientMsgId,
         createdAt: new Date().toISOString(),
         pending: true,
+        replyTo: opts?.replyTo || null,
       };
       setMessagesByConv(prev => ({
         ...prev,
         [conversationId]: [...(prev[conversationId] || []), optimistic],
       }));
-      await deliver(conversationId, { type: 'text', content, clientMsgId });
+      await deliver(conversationId, {
+        type: 'text',
+        content,
+        clientMsgId,
+        replyTo: opts?.replyTo || null,
+        notifyPreview: content,
+      });
     },
     [user, deliver]
   );
@@ -946,6 +958,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           mediaMimeType: uploaded.mediaMimeType,
           clientMsgId,
           fileKey,
+          replyTo: (messagesRef.current[conversationId] || []).find(m => m.clientMsgId === clientMsgId)
+            ?.replyTo,
+          notifyPreview:
+            type === 'image' ? 'Photo' : type === 'video' ? 'Video' : uploaded.mediaName || 'File',
         });
       } catch (err) {
         const offline = isOfflineError(err);
@@ -967,7 +983,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
 
   const sendLocalMedia = useCallback(
-    async (conversationId: string, media: LocalMediaInput) => {
+    async (conversationId: string, media: LocalMediaInput, opts?: { replyTo?: QuotedReply | null }) => {
       if (!user) return;
       const clientMsgId = randomClientId();
       let localUri = media.localUri;
@@ -991,6 +1007,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         pending: true,
         uploading: true,
         localUri,
+        replyTo: opts?.replyTo || null,
       };
       setMessagesByConv(prev => ({
         ...prev,
@@ -1313,6 +1330,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         mediaName: msg.mediaName,
         mediaMimeType: msg.mediaMimeType,
         clientMsgId,
+        replyTo: msg.replyTo || null,
+        notifyPreview:
+          msg.type === 'image'
+            ? 'Photo'
+            : msg.type === 'video'
+            ? 'Video'
+            : msg.type === 'file'
+            ? msg.mediaName || 'File'
+            : msg.content || 'Message',
       });
     },
     [deliver, uploadAndDeliver, user]

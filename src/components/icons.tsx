@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Plus,
   Radio,
+  Reply,
   Search,
   SendHorizontal,
   Settings,
@@ -57,6 +58,10 @@ export function PlusIcon({ color, size = 20 }: IconProps) {
 
 export function CloseIcon({ color, size = 20 }: IconProps) {
   return <X color={color} size={size} strokeWidth={2.25} />;
+}
+
+export function ReplyIcon({ color, size = 20 }: IconProps) {
+  return <Reply color={color} size={size} strokeWidth={2.25} />;
 }
 
 export function TrashIcon({ color, size = 20 }: IconProps) {
