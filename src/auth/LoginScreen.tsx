@@ -166,6 +166,10 @@ export function LoginScreen({
           <Text style={styles.footerLink}>Create an account</Text>
         </Pressable>
       </View>
+      <Pressable onPress={() => navigation.navigate('GhostHub')} hitSlop={8} style={styles.ghostEntry}>
+        <Text style={styles.ghostEntryText}>Ghost Mode</Text>
+        <Text style={styles.ghostEntryHint}>No account. Timed chat that vanishes.</Text>
+      </Pressable>
     </AuthLayout>
   );
 }
@@ -210,6 +214,21 @@ function makeStyles(c: ColorTokens) {
     color: c.primary,
     fontWeight: '600',
     fontSize: 14,
+  },
+  ghostEntry: {
+    marginTop: spacing.lg,
+    alignItems: 'center',
+    paddingVertical: spacing.md,
+  },
+  ghostEntryText: {
+    color: c.primary,
+    fontWeight: '700',
+    fontSize: 15,
+  },
+  ghostEntryHint: {
+    color: c.textMuted,
+    fontSize: 12,
+    marginTop: 4,
   },
 });
 }

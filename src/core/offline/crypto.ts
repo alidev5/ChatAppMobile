@@ -104,11 +104,22 @@ async function readDekMap(): Promise<DekMap> {
   }
 }
 
+async function writeDekMap(map: DekMap): Promise<void> {
+  await Keychain.setGenericPassword('local-deks', JSON.stringify(map), { service: DEK_SERVICE });
+}
+
 export async function rotateDek(userId: string): Promise<void> {
   const map = await readDekMap();
   const key = nacl.randomBytes(nacl.secretbox.keyLength);
   map[userId] = bytesToB64(key);
-  await Keychain.setGenericPassword('local-deks', JSON.stringify(map), { service: DEK_SERVICE });
+  await writeDekMap(map);
+}
+
+export async function deleteDek(userId: string): Promise<void> {
+  const map = await readDekMap();
+  if (!(userId in map)) return;
+  delete map[userId];
+  await writeDekMap(map);
 }
 
 async function getDek(userId: string): Promise<Uint8Array> {
@@ -120,7 +131,7 @@ async function getDek(userId: string): Promise<Uint8Array> {
   }
   const key = nacl.randomBytes(nacl.secretbox.keyLength);
   map[userId] = bytesToB64(key);
-  await Keychain.setGenericPassword('local-deks', JSON.stringify(map), { service: DEK_SERVICE });
+  await writeDekMap(map);
   return key;
 }
 

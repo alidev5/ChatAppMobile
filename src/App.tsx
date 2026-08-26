@@ -25,9 +25,14 @@ import { PrivacyScreen } from './features/privacy/PrivacyScreen';
 import { ChatScreen } from './features/chat/ChatScreen';
 import { DevicesScreen } from './features/devices/DevicesScreen';
 import { BlockedUsersScreen } from './features/blocks/BlockedUsersScreen';
+import { GhostHubScreen } from './features/ghost/GhostHubScreen';
+import { GhostStartScreen } from './features/ghost/GhostStartScreen';
+import { GhostJoinScreen } from './features/ghost/GhostJoinScreen';
+import { GhostThreadScreen } from './features/ghost/GhostThreadScreen';
 import { BrandMark } from './components/BrandMark';
 import { ThemeProvider, useTheme } from './ThemeContext';
 import type { ConversationSummary } from './core/api/endpoints';
+import { sweepExpiredGhostLocal } from './core/ghost/wipe';
 
 registerGlobals();
 
@@ -50,6 +55,10 @@ export type RootStackParamList = {
   Blocked: undefined;
   Security: undefined;
   Privacy: undefined;
+  GhostHub: undefined;
+  GhostStart: undefined;
+  GhostJoin: undefined;
+  GhostThread: { roomId: string; token: string };
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -102,10 +111,58 @@ function ThemedNavigation({ children }: { children: React.ReactNode }) {
   );
 }
 
+function ghostScreens() {
+  return (
+    <>
+      <Stack.Screen name="GhostHub">
+        {({ navigation }) => (
+          <GhostHubScreen
+            onBack={() => navigation.goBack()}
+            onStart={() => navigation.navigate('GhostStart')}
+            onJoin={() => navigation.navigate('GhostJoin')}
+            onOpenRoom={room =>
+              navigation.navigate('GhostThread', { roomId: room.roomId, token: room.token })
+            }
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="GhostStart">
+        {({ navigation }) => (
+          <GhostStartScreen
+            onBack={() => navigation.goBack()}
+            onCreated={(roomId, token) => navigation.replace('GhostThread', { roomId, token })}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="GhostJoin">
+        {({ navigation }) => (
+          <GhostJoinScreen
+            onBack={() => navigation.goBack()}
+            onJoined={(roomId, token) => navigation.replace('GhostThread', { roomId, token })}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="GhostThread">
+        {({ route, navigation }) => (
+          <GhostThreadScreen
+            roomId={route.params.roomId}
+            token={route.params.token}
+            onBack={() => navigation.navigate('GhostHub')}
+          />
+        )}
+      </Stack.Screen>
+    </>
+  );
+}
+
 function Router() {
   const { booting, user } = useSession();
   const e2e = useE2e();
   const { colors } = useTheme();
+
+  useEffect(() => {
+    void sweepExpiredGhostLocal();
+  }, []);
 
   useEffect(() => {
     if (!booting && user) {
@@ -144,6 +201,7 @@ function Router() {
                 onOpenBlocked={() => navigation.navigate('Blocked')}
                 onOpenSecurity={() => navigation.navigate('Security')}
                 onOpenPrivacy={() => navigation.navigate('Privacy')}
+                onOpenGhost={() => navigation.navigate('GhostHub')}
               />
             )}
           </Stack.Screen>
@@ -169,6 +227,7 @@ function Router() {
           <Stack.Screen name="Privacy">
             {({ navigation }) => <PrivacyScreen onBack={() => navigation.goBack()} />}
           </Stack.Screen>
+          {ghostScreens()}
         </>
       ) : (
         <>
@@ -179,6 +238,7 @@ function Router() {
           <Stack.Screen name="VerificationPending" component={VerificationPendingScreen} />
           <Stack.Screen name="DeviceApproval" component={DeviceApprovalScreen} />
           <Stack.Screen name="LoginOtp" component={LoginOtpScreen} />
+          {ghostScreens()}
         </>
       )}
     </Stack.Navigator>

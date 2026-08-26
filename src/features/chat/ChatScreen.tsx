@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Animated,
   AppState,
+  Clipboard,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -56,6 +57,7 @@ import {
   CameraIcon,
   ChevronLeftIcon,
   CloseIcon,
+  CopyIcon,
   DirectIcon,
   ReplyIcon,
   FileIcon,
@@ -69,6 +71,8 @@ import {
 } from '../../components/icons';
 import { setForegroundSurface, takePrefetchedChatMessage } from '../../core/push/fcm';
 import { useToast } from '../../components/Toast';
+import { LinkedText } from '../../components/LinkedText';
+import { joinCopiedMessages } from '../../core/chat/copyText';
 import {
   saveMediaToPhone,
   isSavedToPhone,
@@ -633,6 +637,7 @@ export function ChatScreen({
   const { user } = useSession();
   const colors = useColors();
   const styles = useChatStyles();
+  const { showToast } = useToast();
   const {
     conversations,
     messagesFor,
@@ -1225,6 +1230,18 @@ export function ChatScreen({
     clearSelection();
   };
 
+  const copySelected = () => {
+    const text = joinCopiedMessages(selectedMessages);
+    if (!text) {
+      showToast('Nothing to copy');
+      return;
+    }
+    Clipboard.setString(text);
+    const count = selectedMessages.filter(m => !m.deletedAt && (m.content || m.mediaName)).length;
+    clearSelection();
+    showToast(count > 1 ? `Copied ${count} messages` : 'Copied');
+  };
+
   const confirmDeleteSelection = () => {
     setDeleteSheetOpen(false);
     const ids = [...selectedIds];
@@ -1350,6 +1367,9 @@ export function ChatScreen({
           </Pressable>
           <Text style={styles.selectionCount}>{selectedIds.length} selected</Text>
           <View style={{ flex: 1 }} />
+          <Pressable onPress={copySelected} hitSlop={12} style={styles.backButton}>
+            <CopyIcon color={colors.textPrimary} size={20} />
+          </Pressable>
           {canEditSingle ? (
             <Pressable onPress={startEditFromSelection} hitSlop={12} style={styles.backButton}>
               <Text style={styles.selectionActionText}>Edit</Text>
@@ -1394,7 +1414,7 @@ export function ChatScreen({
           style={styles.messages}
           data={rows}
           inverted
-          extraData={`${highlightId || ''}-${replyTo?.messageId || ''}-${peerTyping ? '1' : '0'}`}
+          extraData={`${highlightId || ''}-${replyTo?.messageId || ''}-${peerTyping ? '1' : '0'}-${selectedIds.join(',')}`}
           keyExtractor={row => (row.type === 'day' ? row.key : row.message.id)}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.4}
@@ -1531,18 +1551,23 @@ export function ChatScreen({
                           />
                         ) : null}
                         {!isDeleted && message.content && message.type === 'text' ? (
-                          <Text style={isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs}>
-                            {message.content}
-                          </Text>
+                          <LinkedText
+                            value={message.content}
+                            style={isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs}
+                            linkStyle={isMine ? styles.bubbleLinkMine : styles.bubbleLinkTheirs}
+                            linksEnabled={!selectionMode}
+                          />
                         ) : null}
                         {!isDeleted && message.content && message.type !== 'text' ? (
-                          <Text
+                          <LinkedText
+                            value={message.content}
                             style={[
                               isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
                               { marginTop: 4 },
-                            ]}>
-                            {message.content}
-                          </Text>
+                            ]}
+                            linkStyle={isMine ? styles.bubbleLinkMine : styles.bubbleLinkTheirs}
+                            linksEnabled={!selectionMode}
+                          />
                         ) : null}
                         <View style={styles.stampRow}>
                           <BubbleStamp
@@ -2105,6 +2130,14 @@ function makeChatStyles(c: ColorTokens) {
     color: c.textPrimary,
     fontSize: 15,
     lineHeight: 21,
+  },
+  bubbleLinkMine: {
+    color: '#B8E0FF',
+    textDecorationLine: 'underline',
+  },
+  bubbleLinkTheirs: {
+    color: c.primary,
+    textDecorationLine: 'underline',
   },
   mediaWrap: {
     position: 'relative',

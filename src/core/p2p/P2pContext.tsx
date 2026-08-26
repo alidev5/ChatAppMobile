@@ -58,15 +58,47 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
   progressRef.current = progress;
 
   useEffect(() => {
-    if (!user) {
-      setP2pHandlers(null);
-      setIncoming(null);
-      setProgress(null);
-      return;
-    }
+    const ghostUi = () => {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        return require('../ghost/p2pBridge').getGhostP2pUi() as {
+          onIncoming: (req: P2pIncoming) => void;
+          onIncomingCleared: () => void;
+          onProgress: (p: P2pProgress) => void;
+          onComplete: (info: {
+            conversationId: string;
+            transferId: string;
+            fileName: string;
+            mime: string;
+            size: number;
+            localUri: string;
+            direction: 'send' | 'receive';
+          }) => void;
+          onError: (message: string) => void;
+          onCancelled: () => void;
+        } | null;
+      } catch {
+        return null;
+      }
+    };
+    const isGhostConv = (conversationId?: string | null) => {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { ghostRoomId } = require('../ghost/socket') as { ghostRoomId: () => string | null };
+        const id = ghostRoomId();
+        return !!(id && conversationId && String(conversationId) === String(id));
+      } catch {
+        return false;
+      }
+    };
 
     setP2pHandlers({
       onIncoming: req => {
+        if (isGhostConv(req.conversationId)) {
+          ghostUi()?.onIncoming(req);
+          return;
+        }
+        if (!user) return;
         const other =
           conversationsRef.current.find(c => c.id === req.conversationId)?.otherUsername || '';
         const gate = getCachedGate(user.id, other);
@@ -77,12 +109,26 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
         acceptingRef.current = false;
         setIncoming(req);
       },
-      onIncomingCleared: () => setIncoming(null),
+      onIncomingCleared: () => {
+        ghostUi()?.onIncomingCleared();
+        setIncoming(null);
+      },
       onProgress: p => {
+        if (isGhostConv(p.conversationId)) {
+          ghostUi()?.onProgress(p);
+          return;
+        }
+        if (!user) return;
         setProgress(p);
         applyTransferProgress(p);
       },
       onComplete: info => {
+        if (isGhostConv(info.conversationId)) {
+          ghostUi()?.onComplete(info);
+          setProgress(null);
+          return;
+        }
+        if (!user) return;
         setProgress(null);
         void recordP2pFile(info).catch(() => {
           showToast('Saved on this phone', 'Chat bubble could not update', 'danger');
@@ -94,15 +140,30 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
         );
       },
       onError: message => {
+        const g = ghostUi();
+        if (g) {
+          g.onError(message);
+          setProgress(null);
+          setIncoming(null);
+          return;
+        }
+        if (!user) return;
         setProgress(null);
         setIncoming(null);
         failActiveP2p();
         showToast('Direct transfer failed', message, 'danger');
       },
       onCancelled: () => {
+        const g = ghostUi();
+        if (g) {
+          g.onCancelled();
+          setProgress(null);
+          setIncoming(null);
+          return;
+        }
         setProgress(null);
         setIncoming(null);
-        failActiveP2p();
+        if (user) failActiveP2p();
       },
     });
 
@@ -110,10 +171,12 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       void handleP2pSignal(data as P2pSignal);
     });
 
-    api
-      .getIceServers()
-      .then(res => setP2pIceServers(res.iceServers))
-      .catch(() => {});
+    if (user) {
+      api
+        .getIceServers()
+        .then(res => setP2pIceServers(res.iceServers))
+        .catch(() => {});
+    }
 
     return () => {
       unsub();

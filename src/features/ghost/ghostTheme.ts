@@ -1,0 +1,16 @@
+export const G = {
+  bg: '#070B0A',
+  wash: '#0C1411',
+  card: '#121A17',
+  surface: '#101816',
+  text: '#E7F0EA',
+  mute: '#8AA396',
+  accent: '#8FCBB0',
+  accentSoft: '#1A332A',
+  mine: '#1E3A30',
+  theirs: '#18221E',
+  line: '#24332C',
+  danger: '#E07A7A',
+  success: '#3DDC84',
+  link: '#9EE0C4',
+};

@@ -39,12 +39,14 @@ export function HomeScreen({
   onOpenBlocked,
   onOpenSecurity,
   onOpenPrivacy,
+  onOpenGhost,
 }: {
   onOpenConversation: (conversation: ConversationSummary) => void;
   onOpenDevices: () => void;
   onOpenBlocked: () => void;
   onOpenSecurity: () => void;
   onOpenPrivacy: () => void;
+  onOpenGhost: () => void;
 }) {
   const { user, logout } = useSession();
   const { conversations, refreshConversations } = useChat();
@@ -197,6 +199,14 @@ export function HomeScreen({
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} />
           <View style={styles.sheet}>
             <View style={styles.sheetHandle} />
+            <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                onOpenGhost();
+              }}
+              style={({ pressed }) => [styles.sheetItem, pressed && styles.sheetItemPressed]}>
+              <Text style={styles.sheetItemText}>Ghost Mode</Text>
+            </Pressable>
             <Pressable
               onPress={() => {
                 setMenuOpen(false);

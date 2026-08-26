@@ -3,6 +3,7 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  Copy,
   EllipsisVertical,
   FileText,
   Image as ImageIcon,
@@ -66,6 +67,10 @@ export function ReplyIcon({ color, size = 20 }: IconProps) {
 
 export function TrashIcon({ color, size = 20 }: IconProps) {
   return <Trash2 color={color} size={size} strokeWidth={stroke} />;
+}
+
+export function CopyIcon({ color, size = 20 }: IconProps) {
+  return <Copy color={color} size={size} strokeWidth={stroke} />;
 }
 
 export function SettingsIcon({ color, size = 20 }: IconProps) {

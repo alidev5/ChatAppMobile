@@ -339,6 +339,13 @@ export function emitP2pSignal(data: {
   type: string;
   payload?: unknown;
 }): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const ghost = require('../ghost/socket') as { tryEmitGhostP2p?: (d: typeof data) => boolean };
+    if (ghost.tryEmitGhostP2p?.(data)) return true;
+  } catch {
+    // ghost socket is optional
+  }
   if (!socket || !socket.connected) return false;
   socket.emit('p2p:signal', data);
   return true;
