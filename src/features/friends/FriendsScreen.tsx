@@ -5,6 +5,7 @@ import type { ConversationSummary } from '../../core/api/endpoints';
 import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
+import { writeGateFromDb } from '../../core/chat/messagingGate';
 import { Avatar, Button, EmptyState } from '../../components/ui';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ChevronRightIcon, PeopleIcon } from '../../components/icons';
@@ -86,6 +87,11 @@ export function FriendsScreen({
     setActioning(id);
     try {
       await api.acceptFriendRequest(id);
+      const incoming = requests.incoming.find(r => r.id === id);
+      if (user && incoming?.fromUsername) {
+        const status = await api.getMessagingStatus(incoming.fromUsername);
+        await writeGateFromDb(user.id, status);
+      }
       await Promise.all([load(), refreshConversations()]);
     } finally {
       setActioning(null);
@@ -113,7 +119,8 @@ export function FriendsScreen({
     setActioning(confirm.type === 'unfriend' ? `unfriend:${confirm.username}` : confirm.id);
     try {
       if (confirm.type === 'unfriend') {
-        await api.unfriend(confirm.username);
+        const status = await api.unfriend(confirm.username);
+        if (user) await writeGateFromDb(user.id, status);
         await Promise.all([load(), refreshConversations()]);
       } else if (confirm.type === 'cancel') {
         await api.cancelFriendRequest(confirm.id);

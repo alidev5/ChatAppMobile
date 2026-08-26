@@ -36,6 +36,7 @@ import { CachesDirectoryPath, DocumentDirectoryPath, unlink } from '@dr.pogodin/
 import { encryptFileForUpload } from '../e2e/fileBytes';
 import { markSavedToPhone, guessMime } from '../media/saveToDevice';
 import { canMarkSeen, setReadingChat } from '../chat/visibility';
+import { hydrateMessagingCache, replaceMessagingCacheFromDb } from '../chat/messagingGate';
 import { getPrivacy } from '../privacy';
 import {
   cacheRemoteMedia,
@@ -44,7 +45,7 @@ import {
   isOfflineError,
   loadConvMessages,
   loadConversations,
-  saveAccountCache,
+  loadAccountCache,
   saveConvMessages,
   saveConversations,
   stashChatMedia,
@@ -732,14 +733,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     let cancelled = false;
     (async () => {
+      const cached = await loadAccountCache(user.id);
+      if (cancelled) return;
+      if (cached) hydrateMessagingCache(user.id, cached);
       try {
-        const [friends, requests, blocks] = await Promise.all([
+        const [friends, requests, blocks, snapshot] = await Promise.all([
           api.getFriends(),
           api.getFriendRequests(),
           api.listBlocks(),
+          api.getMessagingSnapshot(),
         ]);
         if (cancelled) return;
-        await saveAccountCache(user.id, { friends, requests, blocks });
+        await replaceMessagingCacheFromDb(user.id, snapshot.gates, {
+          friends,
+          requests,
+          blocks,
+        });
       } catch {
         // keep encrypted friends cache
       }

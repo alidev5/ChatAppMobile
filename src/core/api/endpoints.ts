@@ -30,6 +30,14 @@ export type FriendRequestsResponse = {
   outgoing: { id: string; toUsername: string; createdAt: string }[];
 };
 
+export type MessagingStatus = {
+  username: string;
+  canMessage: boolean;
+  friends: boolean;
+  blockedByMe: boolean;
+  blockedByThem: boolean;
+};
+
 export type E2eWire = {
   v: 1;
   senderPublicKey: string;
@@ -273,7 +281,7 @@ export const api = {
   getFriends: () => request<{ username: string }[]>('GET', '/friends'),
 
   unfriend: (username: string) =>
-    request<{ ok: boolean }>('DELETE', `/friends/${encodeURIComponent(username)}`),
+    request<{ ok: boolean } & MessagingStatus>('DELETE', `/friends/${encodeURIComponent(username)}`),
 
   getConversations: () => request<ConversationSummary[]>('GET', '/conversations'),
 
@@ -338,21 +346,18 @@ export const api = {
 
   // --- blocks ---
 
-  blockUser: (username: string) => request<{ ok: boolean; username: string }>('POST', '/blocks', { username }),
+  blockUser: (username: string) =>
+    request<{ ok: boolean } & MessagingStatus>('POST', '/blocks', { username }),
 
   listBlocks: () => request<BlockedUser[]>('GET', '/blocks'),
 
+  getMessagingSnapshot: () => request<{ gates: MessagingStatus[] }>('GET', '/users/me/messaging'),
+
   getMessagingStatus: (username: string) =>
-    request<{
-      username: string;
-      canMessage: boolean;
-      friends: boolean;
-      blockedByMe: boolean;
-      blockedByThem: boolean;
-    }>('GET', `/users/messaging/${encodeURIComponent(username)}`),
+    request<MessagingStatus>('GET', `/users/messaging/${encodeURIComponent(username)}`),
 
   unblockUser: (username: string) =>
-    request<{ ok: boolean }>('DELETE', `/blocks/${encodeURIComponent(username)}`),
+    request<{ ok: boolean } & MessagingStatus>('DELETE', `/blocks/${encodeURIComponent(username)}`),
 
   // --- chat: edit/delete/clear/search ---
 

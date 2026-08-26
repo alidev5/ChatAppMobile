@@ -33,10 +33,17 @@ export type StoredMessage = ChatMessage & {
   uploadProgress?: number;
 };
 
+export type MessagingGate = {
+  canMessage: boolean;
+  blockedByMe: boolean;
+  blockedByThem: boolean;
+};
+
 export type CachedAccount = {
   friends: { username: string }[];
   requests: FriendRequestsResponse;
   blocks: BlockedUser[];
+  messaging?: Record<string, MessagingGate>;
 };
 
 export type CacheStatus = {
@@ -141,7 +148,17 @@ export async function clearConvMessages(userId: string, conversationId: string):
 export async function saveAccountCache(userId: string, account: CachedAccount): Promise<void> {
   if (!userId) return;
   await ensureDir(root(userId));
-  await writeEnc(userId, accountPath(userId), account);
+  let messaging = account.messaging;
+  if (messaging === undefined) {
+    const prev = await loadAccountCache(userId);
+    messaging = prev?.messaging || {};
+  }
+  await writeEnc(userId, accountPath(userId), {
+    friends: account.friends,
+    requests: account.requests,
+    blocks: account.blocks,
+    messaging,
+  });
 }
 
 export async function loadAccountCache(userId: string): Promise<CachedAccount | null> {
@@ -151,6 +168,10 @@ export async function loadAccountCache(userId: string): Promise<CachedAccount | 
     friends: Array.isArray(data.friends) ? data.friends : [],
     requests: data.requests || { incoming: [], outgoing: [] },
     blocks: Array.isArray(data.blocks) ? data.blocks : [],
+    messaging:
+      data.messaging && typeof data.messaging === 'object' && !Array.isArray(data.messaging)
+        ? data.messaging
+        : {},
   };
 }
 

@@ -29,6 +29,14 @@ import { useChat, LocalMessage } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { p2pTransferIdFromUrl, isIncomingP2p } from '../../core/p2p/types';
 import { ReceiptTicks } from '../../core/chat/ticks';
+import {
+  composerNoticeFor,
+  getCachedGate,
+  hydrateMessagingCache,
+  writeGateFromDb,
+  type MessagingGate,
+} from '../../core/chat/messagingGate';
+import { loadAccountCache } from '../../core/offline/localDb';
 import { api, ChatMessage, QuotedReply } from '../../core/api/endpoints';
 import {
   isSocketConnected,
@@ -562,11 +570,18 @@ export function ChatScreen({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
+  const cachedGate = getCachedGate(user?.id, otherUsername);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-  const [isBlocked, setIsBlocked] = useState(false);
-  const [blockedByMe, setBlockedByMe] = useState(false);
-  const [canMessage, setCanMessage] = useState(true);
-  const [composerNotice, setComposerNotice] = useState<string | null>(null);
+  const [isBlocked, setIsBlocked] = useState(
+    !!(cachedGate && (cachedGate.blockedByMe || cachedGate.blockedByThem))
+  );
+  const [blockedByMe, setBlockedByMe] = useState(cachedGate?.blockedByMe ?? false);
+  const [canMessage, setCanMessage] = useState<boolean | null>(
+    cachedGate ? cachedGate.canMessage : null
+  );
+  const [composerNotice, setComposerNotice] = useState<string | null>(
+    cachedGate ? composerNoticeFor(cachedGate) : null
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteSheetOpen, setDeleteSheetOpen] = useState(false);
   const [confirmKind, setConfirmKind] = useState<'clear' | 'block' | 'unblock' | null>(null);
@@ -618,7 +633,19 @@ export function ChatScreen({
     setReplyTo(null);
     setHighlightId(null);
     setEditingMessageId(null);
-  }, [conversationId]);
+    const cached = getCachedGate(user?.id, otherUsername);
+    if (cached) {
+      setCanMessage(cached.canMessage);
+      setBlockedByMe(cached.blockedByMe);
+      setIsBlocked(cached.blockedByMe || cached.blockedByThem);
+      setComposerNotice(composerNoticeFor(cached));
+    } else {
+      setCanMessage(null);
+      setBlockedByMe(false);
+      setIsBlocked(false);
+      setComposerNotice(null);
+    }
+  }, [conversationId, otherUsername, user?.id]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
@@ -659,33 +686,42 @@ export function ChatScreen({
     return () => clearTimeout(id);
   }, [sendError]);
 
+  const applyGate = useCallback((gate: MessagingGate) => {
+    setCanMessage(gate.canMessage);
+    setBlockedByMe(gate.blockedByMe);
+    setIsBlocked(gate.blockedByMe || gate.blockedByThem);
+    setComposerNotice(composerNoticeFor(gate));
+  }, []);
+
   const refreshMessaging = useCallback(async () => {
     try {
       const status = await api.getMessagingStatus(otherUsername);
-      setCanMessage(status.canMessage);
-      setBlockedByMe(status.blockedByMe);
-      setIsBlocked(status.blockedByMe || status.blockedByThem);
-      if (status.canMessage) {
-        setComposerNotice(null);
-      } else if (status.blockedByMe) {
-        setComposerNotice('You blocked this person. Messaging is turned off.');
-      } else if (status.blockedByThem) {
-        setComposerNotice("You can't message this person.");
-      } else {
-        setComposerNotice("You're no longer connected, so you can't send messages.");
-      }
+      const gate: MessagingGate = {
+        canMessage: status.canMessage,
+        blockedByMe: status.blockedByMe,
+        blockedByThem: status.blockedByThem,
+      };
+      applyGate(gate);
+      if (user) await writeGateFromDb(user.id, status);
     } catch {
-      // keep last known state
+      // keep last known local copy of the database state
     }
-  }, [otherUsername]);
+  }, [otherUsername, applyGate, user]);
 
   useEffect(() => {
+    if (getCachedGate(user?.id, otherUsername)) return;
     void refreshMessaging();
-    const id = setInterval(() => {
-      void refreshMessaging();
-    }, 8000);
-    return () => clearInterval(id);
-  }, [refreshMessaging]);
+  }, [refreshMessaging, user?.id, otherUsername]);
+
+  useEffect(() => {
+    if (!user || getCachedGate(user.id, otherUsername)) return;
+    void loadAccountCache(user.id).then(account => {
+      if (!account) return;
+      hydrateMessagingCache(user.id, account);
+      const gate = getCachedGate(user.id, otherUsername);
+      if (gate) applyGate(gate);
+    });
+  }, [user, otherUsername, applyGate]);
 
   // Typing indicator from peer.
   useEffect(() => {
@@ -1098,12 +1134,14 @@ export function ChatScreen({
     try {
       if (kind === 'clear') await clearConversation(conversationId);
       if (kind === 'block') {
-        await api.blockUser(otherUsername);
-        await refreshMessaging();
+        const status = await api.blockUser(otherUsername);
+        const gate = user ? await writeGateFromDb(user.id, status) : status;
+        applyGate(gate);
       }
       if (kind === 'unblock') {
-        await api.unblockUser(otherUsername);
-        await refreshMessaging();
+        const status = await api.unblockUser(otherUsername);
+        const gate = user ? await writeGateFromDb(user.id, status) : status;
+        applyGate(gate);
       }
     } catch {
       setSendError(
@@ -1396,7 +1434,7 @@ export function ChatScreen({
           </View>
         ) : null}
 
-        {!canMessage ? (
+        {canMessage === false ? (
           <View style={styles.blockedBar}>
             <Text style={styles.blockedBarText}>
               {composerNotice || "You can't message this person."}
@@ -1407,7 +1445,7 @@ export function ChatScreen({
               </Pressable>
             ) : null}
           </View>
-        ) : (
+        ) : canMessage === true ? (
           <View style={styles.composer}>
             <Pressable
               onPress={() => setAttachMenuOpen(true)}
@@ -1437,7 +1475,7 @@ export function ChatScreen({
               <SendIcon color="#fff" size={20} />
             </Pressable>
           </View>
-        )}
+        ) : null}
       </KeyboardAvoidingView>
 
       <Modal
@@ -1574,7 +1612,7 @@ export function ChatScreen({
       <ConfirmDialog
         visible={confirmKind === 'block'}
         title={`Block ${otherUsername}?`}
-        body="They will be removed as a friend and cannot message you."
+        body="They won't be able to message you. This does not unfriend them."
         onClose={() => setConfirmKind(null)}
         layout="stack"
         icon="block"

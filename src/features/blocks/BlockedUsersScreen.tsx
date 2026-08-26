@@ -11,6 +11,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { api, BlockedUser } from '../../core/api/endpoints';
 import { useSession } from '../../core/state/SessionContext';
 import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
+import { writeGateFromDb } from '../../core/chat/messagingGate';
 import { setForegroundSurface } from '../../core/push/fcm';
 import { Avatar, Button, EmptyState } from '../../components/ui';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -88,7 +89,8 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
     setUnblocking(username);
     setError(null);
     try {
-      await api.unblockUser(username);
+      const status = await api.unblockUser(username);
+      if (user) await writeGateFromDb(user.id, status);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not unblock user');

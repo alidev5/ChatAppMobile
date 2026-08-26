@@ -12,6 +12,7 @@ import type { ConversationSummary } from '../../core/api/endpoints';
 import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
+import { writeGateFromDb } from '../../core/chat/messagingGate';
 import { Avatar, Button, EmptyState } from '../../components/ui';
 import { SearchIcon } from '../../components/icons';
 import { useToast } from '../../components/Toast';
@@ -116,6 +117,10 @@ export function SearchScreen({
     setActioning(`accept:${username}`);
     try {
       await api.acceptFriendRequest(id);
+      if (user) {
+        const status = await api.getMessagingStatus(username);
+        await writeGateFromDb(user.id, status);
+      }
       setFriends(prev => new Set(prev).add(username));
       setIncomingByUser(prev => {
         const next = { ...prev };
