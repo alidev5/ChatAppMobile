@@ -6,6 +6,7 @@ import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
 import { writeGateFromDb } from '../../core/chat/messagingGate';
+import { onFriendLive } from '../../core/socket';
 import { Avatar, Button, EmptyState } from '../../components/ui';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ChevronRightIcon, PeopleIcon } from '../../components/icons';
@@ -74,6 +75,12 @@ export function FriendsScreen({
       .catch(() => {});
     load().catch(() => {});
   }, [load, user]);
+
+  useEffect(() => {
+    return onFriendLive(() => {
+      load().catch(() => {});
+    });
+  }, [load]);
 
   const onRefresh = async () => {
     setRefreshing(true);

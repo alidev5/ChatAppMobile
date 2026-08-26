@@ -150,6 +150,48 @@ function ProgressLine({
   );
 }
 
+function TypingDots() {
+  const styles = useChatStyles();
+  const colors = useColors();
+  const a = useRef(new Animated.Value(0)).current;
+  const b = useRef(new Animated.Value(0)).current;
+  const c = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const bounce = (v: Animated.Value, delay: number) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(delay),
+          Animated.timing(v, { toValue: 1, duration: 260, useNativeDriver: true }),
+          Animated.timing(v, { toValue: 0, duration: 260, useNativeDriver: true }),
+        ])
+      );
+    const loops = [bounce(a, 0), bounce(b, 140), bounce(c, 280)];
+    loops.forEach(loop => loop.start());
+    return () => loops.forEach(loop => loop.stop());
+  }, [a, b, c]);
+
+  const dotStyle = (v: Animated.Value) => ({
+    backgroundColor: colors.textMuted,
+    opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }),
+    transform: [
+      {
+        translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }),
+      },
+    ],
+  });
+
+  return (
+    <View style={styles.typingRow}>
+      <View style={[styles.bubble, styles.bubbleTheirs, styles.typingBubble]}>
+        <Animated.View style={[styles.typingDot, dotStyle(a)]} />
+        <Animated.View style={[styles.typingDot, dotStyle(b)]} />
+        <Animated.View style={[styles.typingDot, dotStyle(c)]} />
+      </View>
+    </View>
+  );
+}
+
 /** Requests CAMERA on Android; iOS handles the prompt automatically via Info.plist. */
 async function ensureCameraPermission(): Promise<boolean> {
   if (Platform.OS !== 'android') return true;
@@ -1336,7 +1378,7 @@ export function ChatScreen({
           style={styles.messages}
           data={rows}
           inverted
-          extraData={`${highlightId || ''}-${replyTo?.messageId || ''}`}
+          extraData={`${highlightId || ''}-${replyTo?.messageId || ''}-${peerTyping ? '1' : '0'}`}
           keyExtractor={row => (row.type === 'day' ? row.key : row.message.id)}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.4}
@@ -1351,6 +1393,7 @@ export function ChatScreen({
             }, 250);
           }}
           contentContainerStyle={{ paddingVertical: spacing.md }}
+          ListHeaderComponent={peerTyping && !selectionMode ? <TypingDots /> : null}
           ListFooterComponent={
             <View style={styles.e2eChip}>
               <LockIcon color={colors.e2eChipText} size={13} />
@@ -1902,16 +1945,19 @@ function makeChatStyles(c: ColorTokens) {
   },
   dayWrap: {
     alignSelf: 'center',
-    backgroundColor: 'rgba(255,255,255,0.72)',
+    backgroundColor: c.dayChip,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
-    paddingVertical: 4,
+    paddingVertical: 5,
     marginVertical: spacing.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
   },
   dayText: {
     fontSize: 12,
     fontWeight: '600',
     color: c.textSecondary,
+    letterSpacing: 0.2,
   },
   bubbleRow: {
     marginTop: 3,
@@ -2007,6 +2053,26 @@ function makeChatStyles(c: ColorTokens) {
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
     borderBottomLeftRadius: 4,
+  },
+  typingRow: {
+    alignItems: 'flex-start',
+    marginTop: 2,
+    marginBottom: 4,
+  },
+  typingBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 58,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 12,
+    gap: 5,
+  },
+  typingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
   bubbleFailed: {
     backgroundColor: c.dangerSoft,

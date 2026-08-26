@@ -101,7 +101,7 @@ export const darkColors: ColorTokens = {
   bubbleReceived: '#202C33',
   e2eChip: '#2A2618',
   e2eChipText: '#D1C48A',
-  dayChip: 'rgba(32,44,51,0.92)',
+  dayChip: '#182229',
   tickSeen: '#53BDEB',
 };
 

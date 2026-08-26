@@ -210,6 +210,16 @@ function mergeConversationList(
         lastMessage: local.lastMessage,
         lastMessageAt: local.lastMessageAt,
       };
+    } else if (
+      local?.lastMessage?.content &&
+      next.lastMessage &&
+      String(next.lastMessage.id) === String(local.lastMessage.id) &&
+      !next.lastMessage.content
+    ) {
+      next = {
+        ...next,
+        lastMessage: { ...next.lastMessage, content: local.lastMessage.content },
+      };
     }
     return next;
   });
@@ -580,14 +590,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       setConversations(prev => {
         const existing = prev.find(c => c.id === convId);
         const lastMessage = {
-          id: message.id,
-          type: message.type,
-          content: message.content,
-          mediaUrl: message.mediaUrl,
-          mediaName: message.mediaName,
-          senderId: message.senderId,
-          createdAt: message.createdAt,
-          status: message.status,
+          id: incoming.id,
+          type: incoming.type,
+          content: incoming.content,
+          e2e: incoming.e2e,
+          mediaUrl: incoming.mediaUrl,
+          mediaName: incoming.mediaName,
+          senderId: incoming.senderId,
+          createdAt: incoming.createdAt,
+          status: incoming.status,
         };
         const bumpUnread =
           fromOther && activeConversationId.current !== convId ? 1 : 0;
@@ -598,7 +609,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         return [
           {
             ...existing,
-            lastMessageAt: message.createdAt,
+            lastMessageAt: incoming.createdAt,
             lastMessage,
             unreadCount: (existing.unreadCount || 0) + bumpUnread,
           },

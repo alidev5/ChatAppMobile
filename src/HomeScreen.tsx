@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { useSession } from './core/state/SessionContext';
+import { useChat } from './core/state/ChatContext';
 import { ConversationsScreen } from './features/chat/ConversationsScreen';
 import { FriendsScreen } from './features/friends/FriendsScreen';
 import { SearchScreen } from './features/search/SearchScreen';
@@ -11,6 +12,7 @@ import { Avatar } from './components/ui';
 import { useToast } from './components/Toast';
 import { radius, spacing, type ColorTokens } from './theme';
 import { api } from './core/api/endpoints';
+import { onFriendLive } from './core/socket';
 import { setForegroundSurface } from './core/push/fcm';
 import type { ConversationSummary } from './core/api/endpoints';
 import { useColors, useThemedStyles } from './ThemeContext';
@@ -45,13 +47,29 @@ export function HomeScreen({
   onOpenPrivacy: () => void;
 }) {
   const { user, logout } = useSession();
+  const { conversations, refreshConversations } = useChat();
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
   const { showToast } = useToast();
   const homeFocused = useIsFocused();
   const [tab, setTab] = useState<Tab>('chats');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [incomingRequestCount, setIncomingRequestCount] = useState(0);
   const shownRef = useRef(new Set<string>());
+
+  const unreadChatCount = useMemo(
+    () => conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+    [conversations]
+  );
+
+  const refreshIncomingCount = useCallback(async () => {
+    try {
+      const reqs = await api.getFriendRequests();
+      setIncomingRequestCount(reqs.incoming.length);
+    } catch {
+      // badge is best-effort
+    }
+  }, []);
 
   const pollNotifications = useCallback(async () => {
     try {
@@ -96,6 +114,23 @@ export function HomeScreen({
     setForegroundSurface(tab === 'chats' ? 'chats' : 'other');
   }, [homeFocused, tab]);
 
+  useEffect(() => {
+    if (!user) {
+      setIncomingRequestCount(0);
+      return;
+    }
+    void refreshIncomingCount();
+    return onFriendLive(event => {
+      if (event.type === 'request' || event.type === 'request-gone') {
+        void refreshIncomingCount();
+      }
+      if (event.type === 'accepted' || event.type === 'removed') {
+        void refreshConversations();
+        void refreshIncomingCount();
+      }
+    });
+  }, [user, refreshIncomingCount, refreshConversations]);
+
   const onLogout = () => {
     setMenuOpen(false);
     logout();
@@ -133,10 +168,17 @@ export function HomeScreen({
       <View style={styles.tabBar}>
         {TABS.map(({ key, label, Icon }) => {
           const active = tab === key;
+          const badge =
+            key === 'chats' ? unreadChatCount : key === 'friends' ? incomingRequestCount : 0;
           return (
             <Pressable key={key} style={styles.tabItem} onPress={() => setTab(key)}>
               <View style={[styles.tabIconWrap, active && styles.tabIconWrapActive]}>
                 <Icon color={active ? colors.primary : colors.textMuted} size={21} />
+                {badge > 0 ? (
+                  <View style={styles.tabBadge}>
+                    <Text style={styles.tabBadgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
+                  </View>
+                ) : null}
               </View>
               <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{label}</Text>
             </Pressable>
@@ -273,10 +315,29 @@ function makeStyles(c: ColorTokens) {
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
+    overflow: 'visible',
+    position: 'relative',
   },
   tabIconWrapActive: {
     backgroundColor: c.primarySoft,
+  },
+  tabBadge: {
+    position: 'absolute',
+    top: -4,
+    right: 0,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    backgroundColor: c.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '800',
+    lineHeight: 12,
   },
   tabLabel: {
     fontSize: 11.5,

@@ -26,6 +26,12 @@ type P2pSignalListener = (data: {
   payload?: unknown;
   fromUserId?: string;
 }) => void;
+export type FriendLiveEvent =
+  | { type: 'request'; id: string; fromUsername: string; createdAt?: string }
+  | { type: 'accepted'; id: string; username?: string; conversationId?: string }
+  | { type: 'request-gone'; id: string; username?: string }
+  | { type: 'removed'; username?: string };
+type FriendLiveListener = (event: FriendLiveEvent) => void;
 
 let socket: Socket | null = null;
 let socketAuthRecoveryInFlight = false;
@@ -38,6 +44,7 @@ const offlineListeners = new Set<PresenceListener>();
 const p2pListeners = new Set<P2pSignalListener>();
 const privacyListeners = new Set<PrivacyListener>();
 const messagingListeners = new Set<MessagingListener>();
+const friendListeners = new Set<FriendLiveListener>();
 const connectListeners = new Set<() => void>();
 
 /** Connect with the current accessToken; on auth failure refresh once and reconnect. */
@@ -114,6 +121,44 @@ export function connectSocket(): void {
   socket.on('messaging:updated', (data: MessagingStatus) => {
     if (!data?.username || typeof data.canMessage !== 'boolean') return;
     messagingListeners.forEach(fn => fn(data));
+  });
+
+  socket.on(
+    'friend:request',
+    (data: { id?: string; fromUsername?: string; createdAt?: string }) => {
+      if (!data?.id || !data.fromUsername) return;
+      friendListeners.forEach(fn =>
+        fn({
+          type: 'request',
+          id: String(data.id),
+          fromUsername: data.fromUsername,
+          createdAt: data.createdAt,
+        })
+      );
+    }
+  );
+  socket.on(
+    'friend:accepted',
+    (data: { id?: string; username?: string; conversationId?: string }) => {
+      if (!data?.id) return;
+      friendListeners.forEach(fn =>
+        fn({
+          type: 'accepted',
+          id: String(data.id),
+          username: data.username,
+          conversationId: data.conversationId,
+        })
+      );
+    }
+  );
+  socket.on('friend:request-gone', (data: { id?: string; username?: string }) => {
+    if (!data?.id) return;
+    friendListeners.forEach(fn =>
+      fn({ type: 'request-gone', id: String(data.id), username: data.username })
+    );
+  });
+  socket.on('friend:removed', (data: { username?: string }) => {
+    friendListeners.forEach(fn => fn({ type: 'removed', username: data?.username }));
   });
 
   socket.on('session:kicked', (data: { reason?: string }) => {
@@ -261,6 +306,13 @@ export function onMessagingUpdated(fn: MessagingListener): () => void {
   messagingListeners.add(fn);
   return () => {
     messagingListeners.delete(fn);
+  };
+}
+
+export function onFriendLive(fn: FriendLiveListener): () => void {
+  friendListeners.add(fn);
+  return () => {
+    friendListeners.delete(fn);
   };
 }
 

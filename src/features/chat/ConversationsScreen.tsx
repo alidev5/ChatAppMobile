@@ -36,6 +36,10 @@ function previewText(item: ConversationSummary, myId: string | undefined): strin
   else if (lm.type === 'video') body = lm.mediaName || 'Video';
   else if (lm.type === 'file') body = lm.mediaName || 'File';
   else body = lm.content || '';
+  if (!body) {
+    if (lm.type === 'text') body = 'New message';
+    else body = lm.mediaName || 'Attachment';
+  }
   const mine = !!(myId && String(lm.senderId) === String(myId));
   return mine ? `You: ${body}` : body;
 }

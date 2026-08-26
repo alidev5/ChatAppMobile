@@ -12,6 +12,8 @@ import type { ConversationSummary } from '../../core/api/endpoints';
 import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { writeGateFromDb } from '../../core/chat/messagingGate';
+import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
+import { onFriendLive } from '../../core/socket';
 import { Avatar, Button, EmptyState } from '../../components/ui';
 import { SearchIcon } from '../../components/icons';
 import { useToast } from '../../components/Toast';
@@ -71,6 +73,12 @@ export function SearchScreen({
 
   useEffect(() => {
     void loadRelations();
+  }, [loadRelations]);
+
+  useEffect(() => {
+    return onFriendLive(() => {
+      void loadRelations();
+    });
   }, [loadRelations]);
 
   useEffect(() => {
