@@ -49,8 +49,7 @@ export function usePeerPresence(otherUserId?: string | null, otherUsername?: str
       data => {
         if (String(data.userId) !== id) return;
         setOnline(false);
-        if (data.lastSeenAt) setLastSeenAt(data.lastSeenAt);
-        else setLastSeenAt(new Date().toISOString());
+        setLastSeenAt(data.lastSeenAt || null);
       }
     );
   }, [peerUserId]);

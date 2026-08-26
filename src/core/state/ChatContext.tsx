@@ -36,6 +36,7 @@ import { CachesDirectoryPath, DocumentDirectoryPath, unlink } from '@dr.pogodin/
 import { encryptFileForUpload } from '../e2e/fileBytes';
 import { markSavedToPhone, guessMime } from '../media/saveToDevice';
 import { canMarkSeen, setReadingChat } from '../chat/visibility';
+import { getPrivacy } from '../privacy';
 import {
   cacheRemoteMedia,
   clearConvMessages,
@@ -479,6 +480,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [revealMessage]);
 
   const applyStatus = useCallback((messageId: string, status: MessageStatus) => {
+    // Receipts-off only blocks NEW seen upgrades. Existing blue ticks stay.
+    if (status === 'seen' && getPrivacy().hideReadReceipts) return;
     setMessagesByConv(prev => {
       let changed = false;
       const next: Record<string, LocalMessage[]> = {};
@@ -762,6 +765,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         .filter(m => m.status !== 'seen' && !seenSent.current.has(m.id))
         .map(m => m.id);
       if (!canMarkSeen(conversationId)) return;
+      if (getPrivacy().hideReadReceipts) {
+        setConversations(prev =>
+          prev.map(c => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
+        );
+        return;
+      }
       for (const id of unseenIds) seenSent.current.add(id);
       if (unseenIds.length) {
         emitSeen({ messageIds: unseenIds, conversationId });

@@ -2,7 +2,6 @@ import React from 'react';
 import Svg, { Path } from 'react-native-svg';
 import type { MessageStatus } from '../api/endpoints';
 import { useColors, useTheme } from '../../ThemeContext';
-import { useHideReadReceipts } from '../privacy';
 
 /** WhatsApp seen blue — readable on purple sent bubbles and both themes. */
 export const SEEN_TICK_BLUE = '#53BDEB';
@@ -16,14 +15,6 @@ export function statusTicks(
   if (pending) return '◷';
   if (status === 'seen' || status === 'delivered') return '✓✓';
   return '✓';
-}
-
-function displayStatus(
-  status: MessageStatus | undefined,
-  hideReadReceipts: boolean
-): MessageStatus | undefined {
-  if (hideReadReceipts && status === 'seen') return 'delivered';
-  return status;
 }
 
 /** Straight solid check, drawn in the original 16×15 WhatsApp tick box. */
@@ -95,8 +86,7 @@ export function ReceiptTicks({
 }) {
   const colors = useColors();
   const { isDark } = useTheme();
-  const hideReadReceipts = useHideReadReceipts();
-  const shown = displayStatus(status, hideReadReceipts);
+  const shown = status;
   let color = colors.textMuted;
   if (failed) {
     color = colors.danger;

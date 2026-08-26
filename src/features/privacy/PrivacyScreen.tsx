@@ -115,7 +115,7 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
         <SettingCard
           kicker="Read receipts"
           title="Send read receipts"
-          body="When this is off, you won’t send blue ticks, and you won’t see when others read your messages. Delivered ticks still work."
+          body="When this is off, new messages stay on delivered ticks until you turn it back on. Blue ticks that were already there stay blue."
           on={!privacy.hideReadReceipts}
           onPress={() => onToggle('hideReadReceipts')}
           styles={styles}
