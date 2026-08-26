@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronLeftIcon } from '../../components/icons';
 import { getGhostDeviceId } from '../../core/ghost/device';
 import { generateGhostKey, saveGhostKey } from '../../core/ghost/keys';
 import { upsertLocalGhostRoom } from '../../core/ghost/local';
 import { ghostApi } from '../../core/ghost/api';
 import { GHOST_DURATIONS } from '../../core/ghost/wipe';
+import { spacing } from '../../theme';
 import { GhostDurationChips } from './GhostDurationChips';
-import { G } from './ghostTheme';
+import { G, GhostBack, GhostButton, GhostField } from './ghostTheme';
 
 export function GhostStartScreen({
   onBack,
@@ -60,63 +60,59 @@ export function GhostStartScreen({
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <Pressable onPress={onBack} hitSlop={12} style={styles.back}>
-        <ChevronLeftIcon color={G.accent} size={20} />
-        <Text style={styles.backText}>Back</Text>
-      </Pressable>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={styles.kicker}>New ghost chat</Text>
-        <Text style={styles.title}>Initialize</Text>
-        <Text style={styles.sub}>
-          The name stays on this phone. You get an 8-digit code to share. When time runs out, it wipes everywhere.
-        </Text>
-        <Text style={styles.label}>Name on this phone</Text>
-        <TextInput
-          value={name}
-          onChangeText={setName}
-          placeholder="Weekend plan"
-          placeholderTextColor={G.mute}
-          style={styles.input}
-          autoCapitalize="sentences"
-        />
-        <Text style={styles.label}>How long</Text>
-        <GhostDurationChips valueMs={durationMs} onChange={setDurationMs} />
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        <Pressable onPress={() => void submit()} disabled={busy} style={[styles.cta, busy && { opacity: 0.6 }]}>
-          <Text style={styles.ctaText}>{busy ? 'Starting…' : 'Initialize'}</Text>
-        </Pressable>
-      </ScrollView>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <GhostBack onPress={onBack} />
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          <Text style={styles.title}>Start a chat</Text>
+          <Text style={styles.subtitle}>
+            The name stays on this phone. You get an 8-digit code. When time runs out, it wipes everywhere.
+          </Text>
+          <GhostField
+            label="Name on this phone"
+            value={name}
+            onChangeText={t => {
+              setName(t);
+              if (error) setError(null);
+            }}
+            placeholder="Weekend plan"
+            autoCapitalize="sentences"
+          />
+          <Text style={styles.label}>Duration</Text>
+          <GhostDurationChips valueMs={durationMs} onChange={setDurationMs} />
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          <GhostButton
+            title={busy ? 'Starting…' : 'Start'}
+            onPress={() => void submit()}
+            loading={busy}
+            style={{ marginTop: error ? spacing.md : spacing.xl }}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: G.bg },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 16, paddingVertical: 8 },
-  backText: { color: G.accent, fontWeight: '600', fontSize: 14 },
-  scroll: { paddingHorizontal: 20, paddingBottom: 32 },
-  kicker: { color: G.accent, letterSpacing: 2, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', marginTop: 8 },
-  title: { color: G.text, fontSize: 32, fontWeight: '800', marginTop: 6 },
-  sub: { color: G.mute, fontSize: 15, lineHeight: 22, marginTop: 8, marginBottom: 24 },
-  label: { color: G.mute, fontSize: 12, fontWeight: '700', marginBottom: 8, marginTop: 8 },
-  input: {
-    backgroundColor: G.card,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: G.line,
+  scroll: { paddingHorizontal: 20, paddingBottom: 40 },
+  title: {
+    fontSize: 28,
+    fontWeight: '700',
     color: G.text,
-    fontSize: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
+    letterSpacing: -0.8,
     marginBottom: 8,
   },
-  error: { color: G.danger, marginTop: 14, fontSize: 14 },
-  cta: {
-    marginTop: 24,
-    backgroundColor: G.accent,
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: 'center',
+  subtitle: {
+    fontSize: 15,
+    lineHeight: 22,
+    color: G.secondary,
+    marginBottom: 28,
   },
-  ctaText: { color: G.bg, fontWeight: '800', fontSize: 16 },
+  label: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: G.secondary,
+    marginBottom: 6,
+  },
+  error: { color: G.danger, fontSize: 13, marginTop: 16 },
 });

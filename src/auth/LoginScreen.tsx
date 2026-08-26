@@ -221,9 +221,9 @@ function makeStyles(c: ColorTokens) {
     paddingVertical: spacing.md,
   },
   ghostEntryText: {
-    color: c.primary,
-    fontWeight: '700',
-    fontSize: 15,
+    color: c.textSecondary,
+    fontWeight: '600',
+    fontSize: 14,
   },
   ghostEntryHint: {
     color: c.textMuted,

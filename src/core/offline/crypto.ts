@@ -55,39 +55,64 @@ function b64ToBytes(b64: string): Uint8Array {
 }
 
 function utf8ToBytes(text: string): Uint8Array {
-  const BufferImpl = (globalThis as unknown as {
-    Buffer?: { from: (s: string, enc: string) => Uint8Array };
-  }).Buffer;
-  if (BufferImpl) return new Uint8Array(BufferImpl.from(text, 'utf8'));
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text);
+  }
   const out: number[] = [];
   for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
+    let c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const lo = text.charCodeAt(i + 1);
+      if (lo >= 0xdc00 && lo <= 0xdfff) {
+        c = 0x10000 + ((c & 0x3ff) << 10) + (lo & 0x3ff);
+        i += 1;
+      }
+    }
     if (c < 0x80) out.push(c);
     else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
-    else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    else if (c < 0x10000) {
+      out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    } else {
+      out.push(
+        0xf0 | (c >> 18),
+        0x80 | ((c >> 12) & 0x3f),
+        0x80 | ((c >> 6) & 0x3f),
+        0x80 | (c & 0x3f)
+      );
+    }
   }
   return new Uint8Array(out);
 }
 
 function bytesToUtf8(bytes: Uint8Array): string {
-  const BufferImpl = (globalThis as unknown as {
-    Buffer?: { from: (b: Uint8Array) => { toString: (enc: string) => string } };
-  }).Buffer;
-  if (BufferImpl) return BufferImpl.from(bytes).toString('utf8');
+  if (typeof TextDecoder !== 'undefined') {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
   let out = '';
   for (let i = 0; i < bytes.length; ) {
     const c = bytes[i];
     if (c < 0x80) {
       out += String.fromCharCode(c);
       i += 1;
-    } else if (c < 0xe0) {
+    } else if (c < 0xe0 && i + 1 < bytes.length) {
       out += String.fromCharCode(((c & 0x1f) << 6) | (bytes[i + 1] & 0x3f));
       i += 2;
-    } else {
+    } else if (c < 0xf0 && i + 2 < bytes.length) {
       out += String.fromCharCode(
         ((c & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f)
       );
       i += 3;
+    } else if (i + 3 < bytes.length) {
+      const cp =
+        ((c & 0x07) << 18) |
+        ((bytes[i + 1] & 0x3f) << 12) |
+        ((bytes[i + 2] & 0x3f) << 6) |
+        (bytes[i + 3] & 0x3f);
+      const u = cp - 0x10000;
+      out += String.fromCharCode(0xd800 + (u >> 10), 0xdc00 + (u & 0x3ff));
+      i += 4;
+    } else {
+      i += 1;
     }
   }
   return out;

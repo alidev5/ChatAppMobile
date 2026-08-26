@@ -73,6 +73,7 @@ import { setForegroundSurface, takePrefetchedChatMessage } from '../../core/push
 import { useToast } from '../../components/Toast';
 import { LinkedText } from '../../components/LinkedText';
 import { joinCopiedMessages } from '../../core/chat/copyText';
+import { unwrapStoredText } from '../../core/e2e/box';
 import {
   saveMediaToPhone,
   isSavedToPhone,
@@ -255,7 +256,7 @@ function quoteFromMessage(
   else if (message.type === 'image') preview = 'Photo';
   else if (message.type === 'video') preview = 'Video';
   else if (message.type === 'file') preview = message.mediaName || 'File';
-  else preview = String(message.content || '').replace(/\s+/g, ' ').trim() || 'Message';
+  else preview = String(unwrapStoredText(message.content) || '').replace(/\s+/g, ' ').trim() || 'Message';
   return {
     messageId: message.id,
     senderUsername: mine ? myUsername : otherUsername,
@@ -1552,7 +1553,7 @@ export function ChatScreen({
                         ) : null}
                         {!isDeleted && message.content && message.type === 'text' ? (
                           <LinkedText
-                            value={message.content}
+                            value={unwrapStoredText(message.content) || message.content}
                             style={isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs}
                             linkStyle={isMine ? styles.bubbleLinkMine : styles.bubbleLinkTheirs}
                             linksEnabled={!selectionMode}
@@ -1560,7 +1561,7 @@ export function ChatScreen({
                         ) : null}
                         {!isDeleted && message.content && message.type !== 'text' ? (
                           <LinkedText
-                            value={message.content}
+                            value={unwrapStoredText(message.content) || message.content}
                             style={[
                               isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
                               { marginTop: 4 },
@@ -1649,6 +1650,8 @@ export function ChatScreen({
               onChangeText={emitTyping}
               placeholder="Message..."
               placeholderTextColor={colors.textMuted}
+              keyboardType="default"
+              autoCorrect
               multiline
             />
             <Pressable

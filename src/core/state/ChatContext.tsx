@@ -31,6 +31,7 @@ import {
 } from '../socket';
 import { useSession } from './SessionContext';
 import { useE2e } from '../e2e/E2eContext';
+import { unwrapStoredText } from '../e2e/box';
 import { getP2pLocalUri, rememberP2pFile, startP2pSend } from '../p2p/engine';
 import { isIncomingP2p, p2pMediaUrl, p2pTransferIdFromUrl } from '../p2p/types';
 import { CachesDirectoryPath, DocumentDirectoryPath, unlink } from '@dr.pogodin/react-native-fs';
@@ -274,7 +275,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (!plain) return message;
       return {
         ...message,
-        content: plain.text,
+        content: unwrapStoredText(plain.text),
         mediaUrl: message.mediaUrl || plain.mediaUrl || null,
         fileKey: plain.fileKey || message.fileKey || null,
       };
@@ -344,7 +345,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (!lm?.e2e) return c;
       const plain = decryptChat(lm.e2e, String(lm.senderId) === String(user.id));
       if (!plain) return c;
-      return { ...c, lastMessage: { ...lm, content: plain.text } };
+      return { ...c, lastMessage: { ...lm, content: unwrapStoredText(plain.text) } };
     });
     setConversations(next);
     void saveConversations(user.id, next)

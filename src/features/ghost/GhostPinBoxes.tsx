@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
+import { radius } from '../../theme';
 import { G } from './ghostTheme';
 
 const LEN = 8;
@@ -63,6 +64,7 @@ export function GhostPinBoxes({
             }
           }}
           keyboardType="number-pad"
+          keyboardAppearance="dark"
           maxLength={i === 0 ? LEN : 1}
           editable={!locked}
           autoFocus={!!autoFocus && !locked && i === 0}
@@ -75,7 +77,10 @@ export function GhostPinBoxes({
 }
 
 export function codeToDigits(code: string): string[] {
-  const d = String(code || '').replace(/\D/g, '').slice(0, LEN).split('');
+  const d = String(code || '')
+    .replace(/\D/g, '')
+    .slice(0, LEN)
+    .split('');
   while (d.length < LEN) d.push('');
   return d;
 }
@@ -84,14 +89,14 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
   box: {
     flex: 1,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: G.card,
-    borderWidth: 1,
-    borderColor: G.line,
-    color: G.accent,
-    fontSize: 18,
-    fontWeight: '800',
+    height: 52,
+    borderRadius: radius.md,
+    backgroundColor: G.surfaceLow,
+    fontSize: 20,
+    fontWeight: '600',
+    color: G.text,
   },
-  filled: { backgroundColor: G.accentSoft, borderColor: G.accent },
+  filled: {
+    backgroundColor: G.accentDim,
+  },
 });

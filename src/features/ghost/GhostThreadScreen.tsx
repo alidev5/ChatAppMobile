@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Clipboard,
   FlatList,
   KeyboardAvoidingView,
@@ -26,7 +25,7 @@ import {
 import { LinkedText } from '../../components/LinkedText';
 import { joinCopiedMessages } from '../../core/chat/copyText';
 import { ReceiptTicks } from '../../core/chat/ticks';
-import { encryptForChat, decryptForChat } from '../../core/e2e/box';
+import { encryptForChat, decryptForChat, unwrapStoredText } from '../../core/e2e/box';
 import type { E2eKey } from '../../core/e2e/keys';
 import { ghostApi, type GhostMessage } from '../../core/ghost/api';
 import { loadGhostKey } from '../../core/ghost/keys';
@@ -69,9 +68,10 @@ import { acceptIncoming, rejectIncoming, setP2pIceServers, startP2pSend } from '
 import type { P2pIncoming } from '../../core/p2p/types';
 import { guessMime } from '../../core/media/saveToDevice';
 import { useToast } from '../../components/Toast';
+import { radius, spacing } from '../../theme';
 import { GhostDurationChips } from './GhostDurationChips';
 import { GhostPinBoxes, codeToDigits } from './GhostPinBoxes';
-import { G } from './ghostTheme';
+import { G, GhostButton, GhostSheetHandle } from './ghostTheme';
 
 type ListRow =
   | { type: 'day'; key: string; label: string }
@@ -135,7 +135,7 @@ export function GhostThreadScreen({
   const reveal = useCallback((row: GhostMessage, key: E2eKey | null): GhostCachedMessage => {
     if (row.kind !== 'text' || !row.e2e || !key) return row;
     const plain = decryptForChat(row.e2e, { current: key, previous: [] }, row.senderMemberId === myIdRef.current);
-    return { ...row, content: plain?.text || null };
+    return { ...row, content: unwrapStoredText(plain?.text) };
   }, []);
 
   const persist = useCallback(
@@ -559,35 +559,29 @@ export function GhostThreadScreen({
               {waiting ? 'Waiting for them' : peerTyping ? 'typing…' : peerInChat ? 'Online' : 'Ghost chat'}
             </Text>
           </View>
-          <View style={styles.timerPill}>
-            <Text style={styles.timerText}>{left}</Text>
-          </View>
+          <Text style={styles.timerText}>{left}</Text>
           {local?.ordinal === 1 ? (
             <Pressable onPress={() => setExtendOpen(true)} hitSlop={8}>
               <Text style={styles.link}>Time</Text>
             </Pressable>
-          ) : (
-            <Pressable onPress={() => void endChat()} hitSlop={8}>
-              <Text style={[styles.link, { color: G.danger }]}>End</Text>
-            </Pressable>
-          )}
+          ) : null}
         </View>
       )}
 
       {waiting ? (
         <View style={styles.wait}>
-          <Text style={styles.waitKicker}>Share this code</Text>
-          <View style={{ width: '100%', paddingHorizontal: 8, marginTop: 16 }}>
+          <Text style={styles.waitTitle}>Share this code</Text>
+          <Text style={styles.waitHint}>Only one person can join. They will not see this name.</Text>
+          <View style={{ width: '100%', marginTop: 24 }}>
             <GhostPinBoxes digits={codeToDigits(joinCode)} readOnly />
           </View>
           {joinCode ? (
-            <Pressable
+            <GhostButton
+              title="Share"
               onPress={() => void Share.share({ message: joinCode })}
-              style={styles.shareBtn}>
-              <Text style={styles.shareText}>Share code</Text>
-            </Pressable>
+              style={{ marginTop: 24, alignSelf: 'stretch' }}
+            />
           ) : null}
-          <Text style={styles.waitHint}>Only one person can join. They will not see this name.</Text>
         </View>
       ) : (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
@@ -641,7 +635,7 @@ export function GhostThreadScreen({
                   style={[styles.bubbleRow, mine ? styles.right : styles.left, selectedRow && styles.bubbleSelected]}>
                   <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}>
                     <LinkedText
-                      value={row.content || row.mediaName || 'Message'}
+                      value={unwrapStoredText(row.content) || row.mediaName || 'Message'}
                       style={styles.bubbleText}
                       linkStyle={styles.bubbleLink}
                       linksEnabled={!selectionMode}
@@ -670,7 +664,7 @@ export function GhostThreadScreen({
             </View>
           ) : null}
           <View style={styles.composer}>
-            <Pressable onPress={() => void sendDirect()} hitSlop={8} style={styles.iconBtn}>
+            <Pressable onPress={() => void sendDirect()} hitSlop={8} style={styles.attachBtn}>
               <DirectIcon color={G.accent} size={22} />
             </Pressable>
             <TextInput
@@ -679,10 +673,12 @@ export function GhostThreadScreen({
               onChangeText={emitTyping}
               placeholder="Message"
               placeholderTextColor={G.mute}
+              keyboardType="default"
+              autoCorrect
               multiline
             />
-            <Pressable onPress={() => void send()} hitSlop={8} style={styles.iconBtn}>
-              <SendIcon color={G.accent} size={22} />
+            <Pressable onPress={() => void send()} hitSlop={8} style={styles.sendBtn}>
+              <SendIcon color="#0B1110" size={18} />
             </Pressable>
           </View>
         </KeyboardAvoidingView>
@@ -692,34 +688,37 @@ export function GhostThreadScreen({
         <View style={styles.sheetBg}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setExtendOpen(false)} />
           <View style={styles.sheet}>
+            <GhostSheetHandle />
             <Text style={styles.sheetTitle}>Add time</Text>
-            <Text style={styles.waitHint}>This is added to the time left, up to 7 days from the start.</Text>
-            <View style={{ marginTop: 12 }}>
-              <GhostDurationChips valueMs={addMs} onChange={setAddMs} />
-            </View>
-            <Pressable onPress={() => void addTime(addMs)} style={styles.shareBtn}>
-              <Text style={styles.shareText}>{busy ? 'Adding…' : 'Add this time'}</Text>
-            </Pressable>
+            <Text style={styles.sheetHint}>Added to the time left, up to seven days from the start.</Text>
+            <GhostDurationChips valueMs={addMs} onChange={setAddMs} />
+            <GhostButton
+              title={busy ? 'Adding…' : 'Add time'}
+              onPress={() => void addTime(addMs)}
+              loading={busy}
+              style={{ marginTop: 20 }}
+            />
             <Pressable onPress={() => void endChat()} style={styles.sheetItem}>
               <Text style={[styles.sheetItemText, { color: G.danger }]}>End and wipe now</Text>
             </Pressable>
-            {busy ? <ActivityIndicator color={G.accent} /> : null}
           </View>
         </View>
       </Modal>
 
       <Modal visible={deleteOpen} transparent animationType="fade" onRequestClose={() => setDeleteOpen(false)}>
         <View style={styles.sheetBg}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDeleteOpen(false)} />
           <View style={styles.sheet}>
+            <GhostSheetHandle />
             <Text style={styles.sheetTitle}>
               {selected.length > 1 ? `Delete ${selected.length} messages?` : 'Delete this message?'}
             </Text>
-            <Text style={styles.waitHint}>This removes it for both of you.</Text>
-            <Pressable onPress={() => void confirmDelete()} style={styles.shareBtn}>
-              <Text style={styles.shareText}>Delete</Text>
+            <Text style={styles.sheetHint}>This removes it for both of you.</Text>
+            <Pressable onPress={() => void confirmDelete()} style={styles.sheetItem}>
+              <Text style={[styles.sheetItemText, { color: G.danger }]}>Delete</Text>
             </Pressable>
             <Pressable onPress={() => setDeleteOpen(false)} style={styles.sheetItem}>
-              <Text style={styles.sheetItemText}>Cancel</Text>
+              <Text style={[styles.sheetItemText, { color: G.secondary }]}>Cancel</Text>
             </Pressable>
           </View>
         </View>
@@ -728,13 +727,12 @@ export function GhostThreadScreen({
       <Modal visible={!!incoming} transparent animationType="fade">
         <View style={styles.sheetBg}>
           <View style={styles.sheet}>
+            <GhostSheetHandle />
             <Text style={styles.sheetTitle}>Direct file</Text>
-            <Text style={styles.waitHint}>{incoming?.fileName}</Text>
-            <Pressable onPress={() => incoming && void acceptIncoming()} style={styles.shareBtn}>
-              <Text style={styles.shareText}>Accept</Text>
-            </Pressable>
+            <Text style={styles.sheetHint}>{incoming?.fileName}</Text>
+            <GhostButton title="Accept" onPress={() => incoming && void acceptIncoming()} />
             <Pressable onPress={() => rejectIncoming()} style={styles.sheetItem}>
-              <Text style={styles.sheetItemText}>Decline</Text>
+              <Text style={[styles.sheetItemText, { color: G.secondary }]}>Decline</Text>
             </Pressable>
           </View>
         </View>
@@ -748,62 +746,56 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
+    minHeight: 52,
+    paddingHorizontal: 20,
     paddingVertical: 8,
     gap: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: G.line,
+    borderBottomColor: G.border,
     backgroundColor: G.surface,
   },
-  iconBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  name: { color: G.text, fontSize: 17, fontWeight: '700', maxWidth: '70%' },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: G.success },
+  iconBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  name: { color: G.text, fontSize: 17, fontWeight: '700', letterSpacing: -0.3, maxWidth: '72%' },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: G.success },
   presence: { color: G.mute, fontSize: 12, marginTop: 1 },
-  link: { color: G.accent, fontWeight: '700', paddingHorizontal: 8 },
-  timerPill: {
-    backgroundColor: G.accentSoft,
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: G.line,
-  },
-  timerText: { color: G.accent, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  link: { color: G.accent, fontSize: 14, fontWeight: '600', paddingHorizontal: 4 },
+  timerText: { color: G.mute, fontSize: 12, fontWeight: '500', fontVariant: ['tabular-nums'] },
   selCount: { flex: 1, color: G.text, fontSize: 16, fontWeight: '700' },
-  wait: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  waitKicker: { color: G.mute, letterSpacing: 2, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
-  waitHint: { color: G.mute, textAlign: 'center', marginTop: 16, lineHeight: 20 },
-  shareBtn: {
-    marginTop: 20,
-    backgroundColor: G.accent,
-    borderRadius: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 24,
-    alignItems: 'center',
+  wait: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 },
+  waitTitle: {
+    color: G.text,
+    fontSize: 28,
+    fontWeight: '700',
+    letterSpacing: -0.8,
+    textAlign: 'center',
   },
-  shareText: { color: G.bg, fontWeight: '800', fontSize: 16 },
+  waitHint: { color: G.secondary, textAlign: 'center', marginTop: 8, fontSize: 15, lineHeight: 22 },
   list: { flex: 1, backgroundColor: G.wash, paddingHorizontal: 12 },
   e2e: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     gap: 8,
     alignSelf: 'center',
-    maxWidth: '92%',
-    backgroundColor: '#15201B',
-    borderRadius: 20,
-    padding: 12,
+    maxWidth: '90%',
+    backgroundColor: G.e2e,
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     marginVertical: 16,
   },
-  e2eText: { color: G.mute, flex: 1, fontSize: 12, lineHeight: 17 },
+  e2eText: { color: G.e2eText, flex: 1, fontSize: 12.5, lineHeight: 17, fontWeight: '500' },
   day: {
     alignSelf: 'center',
-    backgroundColor: '#15201B',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginVertical: 10,
+    backgroundColor: G.day,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    marginVertical: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: G.border,
   },
-  dayText: { color: G.mute, fontSize: 12, fontWeight: '600' },
+  dayText: { color: G.secondary, fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
   system: { color: G.mute, textAlign: 'center', fontSize: 12, marginVertical: 8 },
   bubbleRow: { marginVertical: 2 },
   right: { alignItems: 'flex-end' },
@@ -812,11 +804,11 @@ const styles = StyleSheet.create({
   bubble: { maxWidth: '80%', borderRadius: 16, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
   bubbleMine: { backgroundColor: G.mine, borderBottomRightRadius: 4 },
   bubbleTheirs: { backgroundColor: G.theirs, borderBottomLeftRadius: 4 },
-  bubbleText: { color: G.text, fontSize: 16, lineHeight: 22 },
+  bubbleText: { color: G.text, fontSize: 15, lineHeight: 21 },
   bubbleLink: { color: G.link, textDecorationLine: 'underline' },
   meta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, marginTop: 4 },
-  metaText: { color: 'rgba(255,255,255,0.55)', fontSize: 11 },
-  edited: { color: 'rgba(255,255,255,0.45)', fontSize: 11, fontStyle: 'italic' },
+  metaText: { color: 'rgba(232,237,236,0.45)', fontSize: 11 },
+  edited: { color: 'rgba(232,237,236,0.38)', fontSize: 11, fontStyle: 'italic' },
   typingBubble: {
     flexDirection: 'row',
     gap: 5,
@@ -827,30 +819,68 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     marginBottom: 6,
   },
-  dotMini: { width: 7, height: 7, borderRadius: 4, backgroundColor: G.mute },
+  dotMini: { width: 6, height: 6, borderRadius: 3, backgroundColor: G.mute },
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    padding: 8,
-    gap: 4,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    gap: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: G.line,
-    backgroundColor: G.card,
+    borderTopColor: G.border,
+    backgroundColor: G.surface,
   },
-  input: { flex: 1, color: G.text, maxHeight: 120, paddingVertical: 10, fontSize: 16 },
-  error: { color: G.danger, textAlign: 'center', padding: 8 },
+  attachBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: G.surfaceLow,
+  },
+  sendBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: G.accent,
+  },
+  input: {
+    flex: 1,
+    minHeight: 52,
+    maxHeight: 120,
+    backgroundColor: G.surface,
+    borderWidth: 1,
+    borderColor: G.border,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.lg,
+    paddingTop: 14,
+    paddingBottom: 14,
+    fontSize: 15,
+    color: G.text,
+  },
+  error: { color: G.danger, textAlign: 'center', padding: 8, fontSize: 13 },
   editBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: G.accentSoft,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    backgroundColor: G.accentDim,
   },
-  editBarText: { color: G.accent, fontWeight: '700' },
-  sheetBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: G.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
-  sheetTitle: { color: G.text, fontSize: 18, fontWeight: '700', marginBottom: 8 },
-  sheetItem: { paddingVertical: 14, alignItems: 'center' },
-  sheetItemText: { color: G.text, fontSize: 16, fontWeight: '600' },
+  editBarText: { color: G.accent, fontSize: 13, fontWeight: '600' },
+  sheetBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
+  sheet: {
+    backgroundColor: G.surface,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: 28,
+  },
+  sheetTitle: { color: G.text, fontSize: 20, fontWeight: '700', letterSpacing: -0.4, marginBottom: 8 },
+  sheetHint: { color: G.secondary, fontSize: 14, lineHeight: 20, marginBottom: 16 },
+  sheetItem: { paddingVertical: 15, paddingHorizontal: 8, borderRadius: radius.md },
+  sheetItemText: { color: G.text, fontSize: 17, fontWeight: '600' },
 });

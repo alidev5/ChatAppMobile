@@ -5,6 +5,7 @@ import { useSession } from '../../core/state/SessionContext';
 import { api } from '../../core/api/endpoints';
 import { isSocketConnected, onPresence } from '../../core/socket';
 import { ReceiptTicks } from '../../core/chat/ticks';
+import { unwrapStoredText } from '../../core/e2e/box';
 import { Avatar, EmptyState } from '../../components/ui';
 import { CheckCircle } from '../../components/CheckCircle';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -35,7 +36,7 @@ function previewText(item: ConversationSummary, myId: string | undefined): strin
   if (lm.type === 'image') body = lm.mediaName || 'Photo';
   else if (lm.type === 'video') body = lm.mediaName || 'Video';
   else if (lm.type === 'file') body = lm.mediaName || 'File';
-  else body = lm.content || '';
+  else body = unwrapStoredText(lm.content) || lm.content || '';
   if (!body) {
     if (lm.type === 'text') body = 'New message';
     else body = lm.mediaName || 'Attachment';

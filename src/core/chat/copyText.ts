@@ -1,10 +1,12 @@
+import { unwrapStoredText } from '../e2e/box';
+
 export function textForCopy(message: {
   content?: string | null;
   mediaName?: string | null;
   deletedAt?: string | null;
 }): string {
   if (message.deletedAt) return '';
-  const text = String(message.content || '').trim();
+  const text = String(unwrapStoredText(message.content) || '').trim();
   if (text) return text;
   return String(message.mediaName || '').trim();
 }
