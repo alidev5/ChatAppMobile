@@ -13,8 +13,7 @@ class ChatMessagingService : ReactNativeFirebaseMessagingService() {
         ?: remoteMessage.notification?.title
         ?: "Someone"
     )
-    val body = (data["body"] ?: remoteMessage.notification?.body ?: "New message").trim()
-      .ifEmpty { "New message" }
+    val body = "New message"
 
     if (conversationId.isNotEmpty() && !LocalPushModule.appForeground) {
       LocalPushModule.showFromPush(this, name, body, conversationId, name, messageId)

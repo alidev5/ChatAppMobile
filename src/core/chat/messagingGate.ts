@@ -46,6 +46,9 @@ function putCachedGate(userId: string, username: string, gate: MessagingGate) {
 
 export function composerNoticeFor(gate: MessagingGate): string | null {
   if (gate.canMessage) return null;
+  if (gate.blockedByMe && gate.blockedByThem) {
+    return 'You blocked this person. They also blocked you, so messaging stays off until both of you unblock.';
+  }
   if (gate.blockedByMe) return 'You blocked this person. Messaging is turned off.';
   if (gate.blockedByThem) return "You can't message this person.";
   return "You're no longer connected, so you can't send messages.";

@@ -45,7 +45,7 @@ export type RootStackParamList = {
     cooldownSeconds?: number;
   };
   Home: undefined;
-  Chat: { conversationId: string; otherUsername: string };
+  Chat: { conversationId: string; otherUsername: string; messageId?: string };
   Devices: undefined;
   Blocked: undefined;
   Security: undefined;
@@ -55,9 +55,9 @@ export type RootStackParamList = {
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-let pendingPushChat: { conversationId: string; otherUsername: string } | null = null;
+let pendingPushChat: { conversationId: string; otherUsername: string; messageId?: string } | null = null;
 
-function goToChatFromPush(chat: { conversationId: string; otherUsername: string }) {
+function goToChatFromPush(chat: { conversationId: string; otherUsername: string; messageId?: string }) {
   if (navigationRef.isReady()) {
     navigationRef.navigate('Chat', chat);
   } else {
@@ -152,6 +152,7 @@ function Router() {
               <ChatScreen
                 conversationId={route.params.conversationId}
                 otherUsername={route.params.otherUsername}
+                focusMessageId={route.params.messageId}
                 onBack={() => navigation.goBack()}
               />
             )}

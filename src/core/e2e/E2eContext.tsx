@@ -42,36 +42,35 @@ export function E2eProvider({ children }: { children: React.ReactNode }) {
     }
     let cancelled = false;
     (async () => {
+      const local = await loadE2eStore();
+      if (cancelled) return;
+
+      if (local) {
+        setStore(local);
+        setStatus('ready');
+        try {
+          const remote = await api.getMyE2e();
+          if (cancelled) return;
+          if (!remote.publicKey) {
+            await api.putMyE2e(local.current.publicKey, false);
+            return;
+          }
+          if (remote.publicKey !== local.current.publicKey) {
+            setStatus('restore');
+          }
+        } catch {
+          // Phone keys are enough to open chats. Sync when the network is back.
+        }
+        return;
+      }
+
       try {
-        const local = await loadE2eStore();
         const remote = await api.getMyE2e();
         if (cancelled) return;
-        if (local && remote.publicKey && local.current.publicKey === remote.publicKey) {
-          setStore(local);
-          setStatus('ready');
-          return;
-        }
-        if (local && !remote.publicKey) {
-          await api.putMyE2e(local.current.publicKey, false);
-          if (cancelled) return;
-          setStore(local);
-          setStatus('ready');
-          return;
-        }
-        if (remote.publicKey) {
-          setStatus('restore');
-          return;
-        }
-        setStatus('setup');
+        setStatus(remote.publicKey ? 'restore' : 'setup');
       } catch {
         if (cancelled) return;
-        const local = await loadE2eStore();
-        if (local) {
-          setStore(local);
-          setStatus('ready');
-        } else {
-          setStatus('restore');
-        }
+        setStatus('restore');
       }
     })();
     return () => {

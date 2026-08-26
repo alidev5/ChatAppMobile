@@ -11,7 +11,6 @@ import { api } from '../../core/api/endpoints';
 import type { ConversationSummary } from '../../core/api/endpoints';
 import { useChat } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
-import { loadAccountCache, saveAccountCache } from '../../core/offline/localDb';
 import { writeGateFromDb } from '../../core/chat/messagingGate';
 import { Avatar, Button, EmptyState } from '../../components/ui';
 import { SearchIcon } from '../../components/icons';
@@ -117,11 +116,16 @@ export function SearchScreen({
     setActioning(`accept:${username}`);
     try {
       await api.acceptFriendRequest(id);
-      if (user) {
-        const status = await api.getMessagingStatus(username);
-        await writeGateFromDb(user.id, status);
-      }
       setFriends(prev => new Set(prev).add(username));
+      if (user) {
+        await writeGateFromDb(user.id, {
+          username,
+          canMessage: true,
+          friends: true,
+          blockedByMe: false,
+          blockedByThem: false,
+        });
+      }
       setIncomingByUser(prev => {
         const next = { ...prev };
         delete next[username];

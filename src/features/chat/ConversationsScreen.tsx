@@ -70,37 +70,36 @@ export function ConversationsScreen({
     return () => clearInterval(interval);
   }, [refreshConversations]);
 
+  const presenceKey = conversations
+    .map(c => c.otherUsername)
+    .filter((n): n is string => !!n)
+    .sort()
+    .join('\n');
+
   useEffect(() => {
+    if (!presenceKey) return;
     let cancelled = false;
-    const names = conversations
-      .map(c => c.otherUsername)
-      .filter((n): n is string => !!n)
-      .slice(0, 20);
-
-    const pollPresence = async () => {
-      if (names.length === 0) return;
-      const entries = await Promise.all(
-        names.map(async username => {
-          try {
-            const p = await api.getPresence(username);
-            return [username, p.online] as const;
-          } catch {
-            return [username, false] as const;
-          }
-        })
-      );
-      if (!cancelled) setOnlineByUser(Object.fromEntries(entries));
-    };
-
-    pollPresence().catch(() => {});
-    const interval = setInterval(() => {
-      pollPresence().catch(() => {});
-    }, 30000);
+    const names = presenceKey.split('\n').slice(0, 20);
+    const timer = setTimeout(() => {
+      void (async () => {
+        const entries = await Promise.all(
+          names.map(async username => {
+            try {
+              const p = await api.getPresence(username);
+              return [username, p.online] as const;
+            } catch {
+              return [username, false] as const;
+            }
+          })
+        );
+        if (!cancelled) setOnlineByUser(Object.fromEntries(entries));
+      })();
+    }, 800);
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      clearTimeout(timer);
     };
-  }, [conversations]);
+  }, [presenceKey]);
 
   useEffect(() => {
     return onPresence(
@@ -135,14 +134,11 @@ export function ConversationsScreen({
   };
 
   const onDelete = async () => {
-    setDeleting(true);
-    try {
-      await deleteConversations(selectedIds);
-      setSelectedIds([]);
-      setConfirmDelete(false);
-    } finally {
-      setDeleting(false);
-    }
+    const ids = selectedIds;
+    setConfirmDelete(false);
+    setSelectedIds([]);
+    setDeleting(false);
+    await deleteConversations(ids);
   };
 
   return (

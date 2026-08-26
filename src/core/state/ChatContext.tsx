@@ -75,6 +75,8 @@ type ChatContextValue = {
   refreshConversations: () => Promise<void>;
   messagesFor: (conversationId: string) => LocalMessage[];
   loadMessages: (conversationId: string) => Promise<void>;
+  ingestIncomingMessage: (raw: ChatMessage) => void;
+  pullMessage: (messageId: string) => Promise<void>;
   loadOlderMessages: (conversationId: string) => Promise<boolean>;
   send: (conversationId: string, content: string, opts?: { replyTo?: QuotedReply | null }) => Promise<void>;
   sendLocalMedia: (
@@ -144,6 +146,19 @@ function withP2pLocal(message: ChatMessage): LocalMessage {
   const transferId = p2pTransferIdFromUrl(message.mediaUrl);
   const localUri = getP2pLocalUri(transferId) || undefined;
   return localUri ? { ...message, localUri } : { ...message };
+}
+
+function isServerMessageId(id: string) {
+  return /^[a-f0-9]{24}$/i.test(String(id || ''));
+}
+
+function sortMessages(list: LocalMessage[]) {
+  return [...list].sort((a, b) => {
+    const ta = new Date(a.createdAt).getTime();
+    const tb = new Date(b.createdAt).getTime();
+    if (ta !== tb) return ta - tb;
+    return String(a.id).localeCompare(String(b.id));
+  });
 }
 
 function mediaTypeFromMime(mime: string): MessageType {
@@ -341,6 +356,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         setMessagesByConv(prev => ({ ...prev, [conversationId]: cached }));
       }
     }
+    const liveNow = messagesRef.current[conversationId] || cached;
+    if (liveNow.some(m => m.uploading && p2pTransferIdFromUrl(m.mediaUrl))) {
+      return;
+    }
     try {
       const msgs = (await api.getMessages(conversationId, { limit: 40 })).map(m =>
         revealMessage(withP2pLocal(normalizeMessage(m)))
@@ -349,32 +368,34 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         const existing = prev[conversationId]?.length ? prev[conversationId] : cached;
         const pendingLocal = existing.filter(m => m.pending || m.failed);
         const existingById = new Map(existing.map(m => [m.id, m]));
+        const tickRank = { sent: 0, delivered: 1, seen: 2 } as const;
         const merged = msgs.map(m => {
           const prior = existingById.get(m.id);
           const localUri = prior?.localUri || m.localUri;
+          const status =
+            prior && tickRank[prior.status || 'sent'] > tickRank[m.status || 'sent']
+              ? prior.status
+              : m.status;
           if (prior?.mediaUrl && m.mediaUrl && prior.mediaUrl !== m.mediaUrl) {
-            return { ...m, mediaUrl: prior.mediaUrl, localUri };
+            return { ...m, mediaUrl: prior.mediaUrl, localUri, status };
           }
-          return localUri ? { ...m, localUri } : { ...m };
+          return localUri ? { ...m, localUri, status } : { ...m, status };
         });
         for (const local of existing) {
-          if (
-            p2pTransferIdFromUrl(local.mediaUrl) &&
-            !merged.some(
-              m =>
-                m.mediaUrl === local.mediaUrl ||
-                (m.clientMsgId && local.clientMsgId && m.clientMsgId === local.clientMsgId)
-            )
-          ) {
-            merged.push(local);
-          }
+          const already = merged.some(
+            m =>
+              m.id === local.id ||
+              (m.clientMsgId && local.clientMsgId && m.clientMsgId === local.clientMsgId) ||
+              (!!local.mediaUrl && m.mediaUrl === local.mediaUrl)
+          );
+          if (!already) merged.push(local);
         }
         for (const local of pendingLocal) {
           if (!merged.some(m => m.clientMsgId && m.clientMsgId === local.clientMsgId)) {
             merged.push(local);
           }
         }
-        return { ...prev, [conversationId]: merged };
+        return { ...prev, [conversationId]: sortMessages(merged) };
       });
       if (uid) {
         const toCache = (messagesRef.current[conversationId] || []).filter(
@@ -481,6 +502,26 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     return message;
   }, [revealMessage]);
 
+  const ingestIncomingMessage = useCallback(
+    (raw: ChatMessage) => {
+      upsertIncoming(raw);
+    },
+    [upsertIncoming]
+  );
+
+  const pullMessage = useCallback(
+    async (messageId: string) => {
+      const id = String(messageId || '').trim();
+      if (!id) return;
+      try {
+        upsertIncoming(await api.getMessage(id));
+      } catch {
+        // notification open still falls through to loadMessages
+      }
+    },
+    [upsertIncoming]
+  );
+
   const applyStatus = useCallback((messageId: string, status: MessageStatus) => {
     // Receipts-off only blocks NEW seen upgrades. Existing blue ticks stay.
     if (status === 'seen' && getPrivacy().hideReadReceipts) return;
@@ -499,11 +540,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       return changed ? next : prev;
     });
     setConversations(prev =>
-      prev.map(c =>
-        c.lastMessage && String(c.lastMessage.id) === String(messageId)
-          ? { ...c, lastMessage: { ...c.lastMessage, status } }
-          : c
-      )
+      prev.map(c => {
+        if (!c.lastMessage || String(c.lastMessage.id) !== String(messageId)) return c;
+        const rank = { sent: 0, delivered: 1, seen: 2 } as const;
+        const current = c.lastMessage.status || 'sent';
+        if (rank[status] < rank[current]) return c;
+        return { ...c, lastMessage: { ...c.lastMessage, status } };
+      })
     );
   }, []);
 
@@ -682,54 +725,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(handle);
   }, [user, messagesByConv]);
 
-  const prefetchKey = conversations.map(c => c.id).sort().join(',');
-  useEffect(() => {
-    if (!user || !prefetchKey) return;
-    let cancelled = false;
-    (async () => {
-      for (const c of conversationsRef.current.slice(0, 40)) {
-        if (cancelled) return;
-        try {
-          const have = messagesRef.current[c.id] || [];
-          if (have.length === 0) {
-            const msgs = (await api.getMessages(c.id, { limit: 40 })).map(m =>
-              revealMessage(withP2pLocal(normalizeMessage(m)))
-            );
-            if (cancelled) return;
-            setMessagesByConv(prev => {
-              if ((prev[c.id] || []).length) return prev;
-              return { ...prev, [c.id]: msgs };
-            });
-            await saveConvMessages(user.id, c.id, msgs);
-            await cacheMediaFor(user.id, c.id, msgs, (messageId, localUri) => {
-              setMessagesByConv(prev => ({
-                ...prev,
-                [c.id]: (prev[c.id] || []).map(x =>
-                  x.id === messageId ? { ...x, localUri: x.localUri || localUri } : x
-                ),
-              }));
-            });
-          } else {
-            await saveConvMessages(user.id, c.id, have);
-            await cacheMediaFor(user.id, c.id, have, (messageId, localUri) => {
-              setMessagesByConv(prev => ({
-                ...prev,
-                [c.id]: (prev[c.id] || []).map(x =>
-                  x.id === messageId ? { ...x, localUri: x.localUri || localUri } : x
-                ),
-              }));
-            });
-          }
-        } catch {
-          // offline: keep whatever was hydrated from disk
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [user, prefetchKey]);
-
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
@@ -737,19 +732,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const cached = await loadAccountCache(user.id);
       if (cancelled) return;
       if (cached) hydrateMessagingCache(user.id, cached);
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      if (cancelled) return;
       try {
-        const [friends, requests, blocks, snapshot] = await Promise.all([
-          api.getFriends(),
-          api.getFriendRequests(),
-          api.listBlocks(),
-          api.getMessagingSnapshot(),
-        ]);
+        const snapshot = await api.getMessagingSnapshot();
         if (cancelled) return;
-        await replaceMessagingCacheFromDb(user.id, snapshot.gates, {
-          friends,
-          requests,
-          blocks,
-        });
+        await replaceMessagingCacheFromDb(user.id, snapshot.gates);
       } catch {
         // keep encrypted friends cache
       }
@@ -901,13 +889,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     async (conversationId: string) => {
       const uname = conversationsRef.current.find(c => c.id === conversationId)?.otherUsername;
       if (!user || !uname) return;
-      let gate = getCachedGate(user.id, uname);
-      try {
-        const status = await api.getMessagingStatus(uname);
-        gate = await writeGateFromDb(user.id, status);
-      } catch {
-        // last known local copy of the database gate
-      }
+      const gate = getCachedGate(user.id, uname);
       if (gate && !gate.canMessage) {
         throw new Error(composerNoticeFor(gate) || "You can't message this person.");
       }
@@ -1106,6 +1088,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       size: number;
       fromUserId: string;
     }) => {
+      if (user && String(info.fromUserId) === String(user.id)) return;
       const mediaUrl = p2pMediaUrl(info.transferId);
       const type = mediaTypeFromMime(info.mime);
       setMessagesByConv(prev => {
@@ -1130,7 +1113,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         return { ...prev, [info.conversationId]: [...list, placeholder] };
       });
     },
-    []
+    [user]
   );
 
   const sendDirectMedia = useCallback(
@@ -1468,7 +1451,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const hideMessages = useCallback(async (conversationId: string, messageIds: string[]) => {
     if (messageIds.length === 0) return;
-    await api.hideMessages(messageIds);
+    const remoteIds = messageIds.filter(isServerMessageId);
+    if (remoteIds.length) {
+      await api.hideMessages(remoteIds);
+    }
     setMessagesByConv(prev => ({
       ...prev,
       [conversationId]: (prev[conversationId] || []).filter(m => !messageIds.includes(m.id)),
@@ -1485,7 +1471,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const deleteConversations = useCallback(async (conversationIds: string[]) => {
     const ids = conversationIds.filter(Boolean);
     if (ids.length === 0) return;
-    await Promise.all(ids.map(id => api.hideConversation(id)));
     const remaining = conversationsRef.current.filter(c => !ids.includes(c.id));
     setConversations(remaining);
     setMessagesByConv(prev => {
@@ -1499,6 +1484,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
       void saveConversations(user.id, remaining).catch(() => {});
     }
+    void Promise.all(ids.map(id => api.hideConversation(id).catch(() => {})));
   }, [user]);
 
   const openConversationWith = useCallback(
@@ -1550,6 +1536,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       refreshConversations,
       messagesFor,
       loadMessages,
+      ingestIncomingMessage,
+      pullMessage,
       loadOlderMessages,
       send,
       sendLocalMedia,
@@ -1574,6 +1562,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       refreshConversations,
       messagesFor,
       loadMessages,
+      ingestIncomingMessage,
+      pullMessage,
       loadOlderMessages,
       send,
       sendLocalMedia,

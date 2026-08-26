@@ -15,7 +15,6 @@ import { onP2pSignal, waitUntilSocketConnected } from '../socket';
 import { useToast } from '../../components/Toast';
 import { radius, spacing, type ColorTokens, makeTypography } from '../../theme';
 import { useThemedStyles } from '../../ThemeContext';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   acceptIncoming as acceptIncomingEngine,
   cancelP2pTransfer,
@@ -51,6 +50,12 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
   const [incoming, setIncoming] = useState<P2pIncoming | null>(null);
   const [progress, setProgress] = useState<P2pProgress | null>(null);
   const acceptingRef = useRef(false);
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
+  const incomingRef = useRef(incoming);
+  incomingRef.current = incoming;
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
 
   useEffect(() => {
     if (!user) {
@@ -63,7 +68,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
     setP2pHandlers({
       onIncoming: req => {
         const other =
-          conversations.find(c => c.id === req.conversationId)?.otherUsername || '';
+          conversationsRef.current.find(c => c.id === req.conversationId)?.otherUsername || '';
         const gate = getCachedGate(user.id, other);
         if (gate && !gate.canMessage) {
           rejectIncomingEngine();
@@ -114,7 +119,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       unsub();
       setP2pHandlers(null);
     };
-  }, [user, conversations, recordP2pFile, showToast, applyTransferProgress, failActiveP2p]);
+  }, [user, recordP2pFile, showToast, applyTransferProgress, failActiveP2p]);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -123,15 +128,18 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       const name = username.trim().toLowerCase();
       const matchesPeer = (conversationId?: string | null) => {
         if (!conversationId) return false;
-        const other = conversations.find(c => c.id === conversationId)?.otherUsername;
+        const other = conversationsRef.current.find(c => c.id === conversationId)?.otherUsername;
         return String(other || '').trim().toLowerCase() === name;
       };
-      if (matchesPeer(incoming?.conversationId) || matchesPeer(progress?.conversationId)) {
+      if (
+        matchesPeer(incomingRef.current?.conversationId) ||
+        matchesPeer(progressRef.current?.conversationId)
+      ) {
         cancelP2pTransfer();
         failActiveP2p();
       }
     });
-  }, [user, conversations, incoming, progress, failActiveP2p]);
+  }, [user, failActiveP2p]);
 
   const sendDirect = useCallback(
     async (opts: {
@@ -142,7 +150,7 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       size: number;
     }) => {
       const other =
-        conversations.find(c => c.id === opts.conversationId)?.otherUsername || '';
+        conversationsRef.current.find(c => c.id === opts.conversationId)?.otherUsername || '';
       const gate = getCachedGate(user?.id, other);
       if (gate && !gate.canMessage) {
         throw new Error(composerNoticeFor(gate) || "You can't message this person.");
@@ -153,16 +161,11 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
       }
       await startP2pSend(opts);
     },
-    [user, conversations]
+    [user]
   );
 
   const incomingName =
     conversations.find(c => c.id === incoming?.conversationId)?.otherUsername || 'Someone';
-  const insets = useSafeAreaInsets();
-  const pct =
-    progress && progress.total > 0
-      ? Math.min(100, Math.round((progress.sent / progress.total) * 100))
-      : 0;
 
   const value = useMemo(
     () => ({ incoming, progress, sendDirect }),
@@ -172,30 +175,6 @@ export function P2pProvider({ children }: { children: React.ReactNode }) {
   return (
     <P2pContext.Provider value={value}>
       {children}
-      {progress ? (
-        <View style={[styles.progressHost, { bottom: insets.bottom + 12 }]}>
-          <View style={styles.progressCard}>
-            <Text style={styles.progressTitle} numberOfLines={1}>
-              {progress.direction === 'send' ? 'Sending directly' : 'Receiving'} · {progress.fileName}
-            </Text>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${pct}%` }]} />
-            </View>
-            <View style={styles.progressRow}>
-              <Text style={styles.progressMeta}>
-                {formatBytes(progress.sent)}
-                {progress.total ? ` / ${formatBytes(progress.total)}` : ''} · {pct}%
-              </Text>
-              <Pressable
-                onPress={cancelP2pTransfer}
-                hitSlop={8}
-                style={({ pressed }) => [styles.cancelBtn, pressed && { opacity: 0.7 }]}>
-                <Text style={styles.cancelText}>Cancel</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      ) : null}
       <Modal
         visible={!!incoming}
         transparent
@@ -296,57 +275,6 @@ function makeStyles(c: ColorTokens) {
   btnPrimaryText: {
     fontWeight: '700',
     color: '#fff',
-  },
-  progressHost: {
-    position: 'absolute',
-    left: spacing.lg,
-    right: spacing.lg,
-  },
-  progressCard: {
-    backgroundColor: c.surface,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
-  },
-  progressTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: c.textPrimary,
-    marginBottom: spacing.sm,
-  },
-  progressTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: c.primarySoft,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: 6,
-    backgroundColor: c.primary,
-  },
-  progressRow: {
-    marginTop: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  progressMeta: {
-    flex: 1,
-    fontSize: 12,
-    color: c.textMuted,
-  },
-  cancelBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: radius.md,
-    backgroundColor: c.background,
-  },
-  cancelText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: c.textSecondary,
   },
 });
 }

@@ -28,6 +28,7 @@ import {
 import { useChat, LocalMessage } from '../../core/state/ChatContext';
 import { useSession } from '../../core/state/SessionContext';
 import { p2pTransferIdFromUrl, isIncomingP2p } from '../../core/p2p/types';
+import { cancelP2pTransfer } from '../../core/p2p/engine';
 import { ReceiptTicks } from '../../core/chat/ticks';
 import {
   composerNoticeFor,
@@ -66,7 +67,7 @@ import {
   TrashIcon,
   VideoIcon,
 } from '../../components/icons';
-import { setForegroundSurface } from '../../core/push/fcm';
+import { setForegroundSurface, takePrefetchedChatMessage } from '../../core/push/fcm';
 import { useToast } from '../../components/Toast';
 import {
   saveMediaToPhone,
@@ -412,22 +413,30 @@ function MediaThumb({
   message,
   onRetry,
   onOpen,
+  onLongPress,
+  onCancel,
   canRetry,
   isMine,
 }: {
   message: LocalMessage;
   onRetry: () => void;
   onOpen: () => void;
+  onLongPress?: () => void;
+  onCancel?: () => void;
   canRetry?: boolean;
   isMine?: boolean;
 }) {
   const styles = useChatStyles();
-  const uri = mediaUri(message);
+  const uri =
+    isIncomingP2p(message) && (message.pending || message.uploading)
+      ? null
+      : mediaUri(message);
   const isVideo = message.type === 'video' || (message.mediaMimeType || '').startsWith('video/');
   const showSpinner = !!(message.pending || message.uploading || isUnlockingMedia(message));
-  const showRetry = !!message.failed && canRetry !== false;
+  const showRetry = !!message.failed && canRetry === true;
   const ratio = clampProgress(message.uploadProgress);
   const verb = transferVerb(message, isMine);
+  const isDirect = !!p2pTransferIdFromUrl(message.mediaUrl);
 
   if (!uri && !showSpinner && !showRetry) return null;
 
@@ -441,8 +450,14 @@ function MediaThumb({
         if (showSpinner) return;
         onOpen();
       }}
+      onLongPress={onLongPress}
+      delayLongPress={350}
       style={styles.mediaWrap}>
-      {uri ? <Image source={{ uri }} style={styles.mediaImage} resizeMode="cover" /> : <View style={styles.mediaImage} />}
+      {uri ? (
+        <Image key={uri} source={{ uri }} style={styles.mediaImage} resizeMode="cover" />
+      ) : (
+        <View style={styles.mediaImage} />
+      )}
       {isVideo && !showSpinner && !showRetry ? (
         <View style={styles.playOverlay} pointerEvents="none">
           <View style={styles.playCircle}>
@@ -456,6 +471,17 @@ function MediaThumb({
             {verb} · {progressPct(ratio)}%
           </Text>
           <ProgressLine ratio={ratio} />
+          {isDirect && onCancel ? (
+            <Pressable
+              onPress={e => {
+                e.stopPropagation?.();
+                onCancel();
+              }}
+              hitSlop={8}
+              style={styles.directCancelBtn}>
+              <Text style={styles.directCancelText}>Cancel</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       {showRetry ? (
@@ -477,19 +503,25 @@ function FileChip({
   isMine,
   onOpen,
   onRetry,
+  onLongPress,
+  onCancel,
   allowRetry,
 }: {
   message: LocalMessage;
   isMine: boolean;
   onOpen: () => void;
   onRetry: () => void;
+  onLongPress?: () => void;
+  onCancel?: () => void;
   allowRetry?: boolean;
 }) {
   const colors = useColors();
   const styles = useChatStyles();
-  const canRetry = isMine && !!message.failed && allowRetry !== false;
+  const canRetry = isMine && !!message.failed && allowRetry === true;
   const unlocking = isUnlockingMedia(message);
   const verb = transferVerb(message, isMine);
+  const transferring = !!(message.pending || message.uploading || unlocking);
+  const isDirect = !!p2pTransferIdFromUrl(message.mediaUrl);
   return (
     <Pressable
       onPress={() => {
@@ -500,6 +532,8 @@ function FileChip({
         if (message.pending || message.uploading || unlocking) return;
         onOpen();
       }}
+      onLongPress={onLongPress}
+      delayLongPress={350}
       style={[styles.fileChip, isMine ? styles.fileChipMine : styles.fileChipTheirs]}>
       <View style={[styles.fileIconWrap, isMine && styles.fileIconWrapMine]}>
         <Text style={styles.fileIconText}>📄</Text>
@@ -510,7 +544,7 @@ function FileChip({
           numberOfLines={2}>
           {message.mediaName || 'File'}
         </Text>
-        {message.pending || message.uploading || unlocking ? (
+        {transferring ? (
           <View style={{ marginTop: 8 }}>
             <Text style={isMine ? styles.directLabelMine : styles.directLabelTheirs}>
               {verb}
@@ -523,6 +557,13 @@ function FileChip({
               color={isMine ? '#fff' : colors.primary}
               trackColor={isMine ? 'rgba(255,255,255,0.35)' : colors.primarySoft}
             />
+            {isDirect && onCancel ? (
+              <Pressable onPress={onCancel} hitSlop={8} style={styles.fileCancelBtn}>
+                <Text style={isMine ? styles.fileCancelTextMine : styles.fileCancelText}>
+                  Cancel
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : p2pTransferIdFromUrl(message.mediaUrl) ? (
           <Text style={isMine ? styles.directLabelMine : styles.directLabelTheirs}>
@@ -539,10 +580,12 @@ function FileChip({
 export function ChatScreen({
   conversationId,
   otherUsername,
+  focusMessageId,
   onBack,
 }: {
   conversationId: string;
   otherUsername: string;
+  focusMessageId?: string;
   onBack: () => void;
 }) {
   const { user } = useSession();
@@ -552,6 +595,8 @@ export function ChatScreen({
     conversations,
     messagesFor,
     loadMessages,
+    ingestIncomingMessage,
+    pullMessage,
     loadOlderMessages,
     send,
     sendLocalMedia,
@@ -587,7 +632,7 @@ export function ChatScreen({
   );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteSheetOpen, setDeleteSheetOpen] = useState(false);
-  const [confirmKind, setConfirmKind] = useState<'clear' | 'block' | 'unblock' | null>(null);
+  const [confirmKind, setConfirmKind] = useState<'clear' | 'block' | 'unblock' | 'unfriend' | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -671,11 +716,16 @@ export function ChatScreen({
 
   useEffect(() => {
     if (!chatOnScreen) return;
-    loadMessages(conversationId).catch(() => {});
+    void (async () => {
+      const stashed = await takePrefetchedChatMessage(conversationId);
+      if (stashed) ingestIncomingMessage(stashed);
+      if (focusMessageId) await pullMessage(focusMessageId);
+      await loadMessages(conversationId).catch(() => {});
+    })();
     return onSocketConnect(() => {
       loadMessages(conversationId).catch(() => {});
     });
-  }, [chatOnScreen, conversationId, loadMessages]);
+  }, [chatOnScreen, conversationId, focusMessageId, ingestIncomingMessage, loadMessages, pullMessage]);
 
   useEffect(() => {
     if (!chatOnScreen) return;
@@ -712,11 +762,10 @@ export function ChatScreen({
   }, [otherUsername, applyGate, user]);
 
   useEffect(() => {
+    const cached = getCachedGate(user?.id, otherUsername);
+    if (cached?.canMessage) return;
     void refreshMessaging();
-    return onSocketConnect(() => {
-      void refreshMessaging();
-    });
-  }, [refreshMessaging]);
+  }, [refreshMessaging, user?.id, otherUsername]);
 
   useEffect(() => {
     return watchMessagingGate((username, gate) => {
@@ -916,7 +965,7 @@ export function ChatScreen({
 
   const retryMessage = async (clientMsgId: string | null) => {
     if (!clientMsgId) return;
-    if (canMessage === false) {
+    if (canMessage !== true) {
       setSendError(composerNotice || "You can't message this person.");
       return;
     }
@@ -1092,7 +1141,7 @@ export function ChatScreen({
       const incomingP2p =
         !!p2pTransferIdFromUrl(message.mediaUrl) && String(message.senderId) !== String(user?.id);
       if (incomingP2p) return;
-      if (canMessage === false) {
+      if (canMessage !== true) {
         setSendError(composerNotice || "You can't message this person.");
         return;
       }
@@ -1101,7 +1150,7 @@ export function ChatScreen({
   };
 
   const onMessageLongPress = (message: LocalMessage) => {
-    if (message.pending || message.failed || message.deletedAt) return;
+    if (message.deletedAt) return;
     if (selectionMode) {
       toggleSelect(message.id);
       return;
@@ -1165,6 +1214,11 @@ export function ChatScreen({
     setConfirmKind('unblock');
   };
 
+  const onUnfriendUser = () => {
+    setHeaderMenuOpen(false);
+    setConfirmKind('unfriend');
+  };
+
   const runConfirmKind = async () => {
     const kind = confirmKind;
     setConfirmKind(null);
@@ -1180,13 +1234,20 @@ export function ChatScreen({
         const gate = user ? await writeGateFromDb(user.id, status) : status;
         applyGate(gate);
       }
+      if (kind === 'unfriend') {
+        const status = await api.unfriend(otherUsername);
+        const gate = user ? await writeGateFromDb(user.id, status) : status;
+        applyGate(gate);
+      }
     } catch {
       setSendError(
         kind === 'clear'
           ? 'Could not clear this chat'
           : kind === 'block'
             ? 'Could not block this person'
-            : 'Could not unblock this person'
+            : kind === 'unfriend'
+              ? 'Could not unfriend this person'
+              : 'Could not unblock this person'
       );
     }
   };
@@ -1216,10 +1277,9 @@ export function ChatScreen({
     }
   };
 
-  const presenceLabel =
-    peerTyping && online
-      ? `${otherUsername} is typing…`
-      : online
+  const presenceLabel = peerTyping
+    ? `${otherUsername} is typing…`
+    : online
       ? 'Online'
       : formatLastSeen(lastSeenAt);
 
@@ -1391,6 +1451,8 @@ export function ChatScreen({
                             isMine={isMine}
                             canRetry={isMine && canMessage === true}
                             onRetry={() => retryMessage(message.clientMsgId)}
+                            onCancel={() => cancelP2pTransfer()}
+                            onLongPress={() => onMessageLongPress(message)}
                             onOpen={() =>
                               selectionMode ? toggleSelect(message.id) : openMediaUrl(message)
                             }
@@ -1402,6 +1464,8 @@ export function ChatScreen({
                             isMine={isMine}
                             allowRetry={canMessage === true}
                             onRetry={() => retryMessage(message.clientMsgId)}
+                            onCancel={() => cancelP2pTransfer()}
+                            onLongPress={() => onMessageLongPress(message)}
                             onOpen={() =>
                               selectionMode ? toggleSelect(message.id) : openMediaUrl(message)
                             }
@@ -1601,6 +1665,15 @@ export function ChatScreen({
                 {isBlocked ? `Unblock @${otherUsername}` : `Block @${otherUsername}`}
               </Text>
             </Pressable>
+            {canMessage === true || blockedByMe || isBlocked ? (
+              <Pressable
+                onPress={onUnfriendUser}
+                style={({ pressed }) => [styles.sheetItem, pressed && styles.sheetItemPressed]}>
+                <Text style={[styles.sheetItemText, { color: colors.danger }]}>
+                  Unfriend @{otherUsername}
+                </Text>
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={() => setHeaderMenuOpen(false)}
               style={({ pressed }) => [
@@ -1663,6 +1736,13 @@ export function ChatScreen({
         body="You can message each other again."
         onClose={() => setConfirmKind(null)}
         confirm={{ label: 'Unblock', onPress: () => void runConfirmKind() }}
+      />
+      <ConfirmDialog
+        visible={confirmKind === 'unfriend'}
+        title={`Unfriend ${otherUsername}?`}
+        body="You will not be able to message each other until you are friends again. This does not block them."
+        onClose={() => setConfirmKind(null)}
+        confirm={{ label: 'Unfriend', danger: true, onPress: () => void runConfirmKind() }}
       />
 
       <Modal
@@ -2026,6 +2106,34 @@ function makeChatStyles(c: ColorTokens) {
     color: '#fff',
     fontSize: 14,
     fontWeight: '700',
+  },
+  directCancelBtn: {
+    marginTop: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  directCancelText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  fileCancelBtn: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+  },
+  fileCancelText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: c.primary,
+  },
+  fileCancelTextMine: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#fff',
   },
   fileChip: {
     flexDirection: 'row',

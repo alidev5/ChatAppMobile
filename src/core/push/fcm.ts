@@ -1,9 +1,10 @@
 import { AppState, DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { api } from '../api/endpoints';
+import type { ChatMessage } from '../api/endpoints';
 import { emitFcmToken } from '../socket';
 import { getStableHardwareId } from '../storage';
 
-export type OpenChat = { conversationId: string; otherUsername: string };
+export type OpenChat = { conversationId: string; otherUsername: string; messageId?: string };
 type RemoteMsg = {
   notification?: { title?: string; body?: string };
   data?: Record<string, string>;
@@ -28,6 +29,7 @@ function openChat(chat: OpenChat) {
   onOpenChat?.({
     conversationId,
     otherUsername: displayName(chat.otherUsername),
+    messageId: chat.messageId ? String(chat.messageId) : undefined,
   });
 }
 
@@ -65,6 +67,7 @@ type LocalPushNative = {
   cancelAll?: () => void;
   getLaunchChat?: () => Promise<OpenChat | null>;
   getFcmToken?: () => Promise<string>;
+  takePrefetchedMessage?: (conversationId: string) => Promise<string | null>;
 };
 
 const localPush = NativeModules.LocalPush as LocalPushNative | undefined;
@@ -73,18 +76,6 @@ function displayName(raw?: string | null): string {
   const s = String(raw || '').trim().replace(/^@/, '');
   if (!s || s.toLowerCase() === 'chat') return 'Someone';
   return s;
-}
-
-function previewFromMessage(msg: {
-  type?: string;
-  content?: string | null;
-  mediaName?: string | null;
-}): string {
-  if (msg.type === 'image') return 'Photo';
-  if (msg.type === 'video') return 'Video';
-  if (msg.type === 'file') return msg.mediaName || 'File';
-  const text = String(msg.content || '').replace(/\s+/g, ' ').trim();
-  return text || 'New message';
 }
 
 export function setActiveConversationForPush(conversationId: string | null) {
@@ -98,6 +89,22 @@ export function setForegroundSurface(surface: 'chats' | 'chat' | 'other') {
 
 export function clearAllNotifications() {
   localPush?.cancelAll?.();
+}
+
+export async function takePrefetchedChatMessage(
+  conversationId: string
+): Promise<ChatMessage | null> {
+  const id = String(conversationId || '');
+  if (!id || !localPush?.takePrefetchedMessage) return null;
+  try {
+    const raw = await localPush.takePrefetchedMessage(id);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ChatMessage;
+    if (!parsed || typeof parsed !== 'object' || !parsed.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 function shouldShowTray(conversationId: string): boolean {
@@ -120,7 +127,7 @@ export function notifyIncomingMessage(msg: {
   if (!conversationId) return;
   if (!shouldShowTray(conversationId)) return;
   const name = displayName(msg.otherUsername);
-  showTray(name, previewFromMessage(msg), conversationId, name, String(msg.id || ''));
+  showTray(name, 'New message', conversationId, name, String(msg.id || ''));
 }
 
 function showTray(
@@ -166,9 +173,7 @@ function showLocalPush(remote: RemoteMsg) {
     return;
   }
   const name = displayName(remote?.data?.otherUsername || remote?.notification?.title);
-  const body =
-    remote?.data?.body || remote?.notification?.body || 'New message';
-  showTray(name, body, conversationId, name, remote?.data?.messageId || '');
+  showTray(name, 'New message', conversationId, name, remote?.data?.messageId || '');
 }
 
 async function requestNotifyPermission(): Promise<void> {
@@ -238,7 +243,8 @@ function attachListeners() {
     messaging().onNotificationOpenedApp((remote: RemoteMsg) => {
       const conversationId = remote?.data?.conversationId;
       const otherUsername = displayName(remote?.data?.otherUsername || 'Someone');
-      if (conversationId) openChat({ conversationId, otherUsername });
+      const messageId = remote?.data?.messageId;
+      if (conversationId) openChat({ conversationId, otherUsername, messageId });
     });
     messaging()
       .getInitialNotification()
@@ -247,6 +253,7 @@ function attachListeners() {
           openChat({
             conversationId: String(initial.data.conversationId),
             otherUsername: displayName(initial.data.otherUsername || 'Someone'),
+            messageId: initial.data.messageId,
           });
         }
       })

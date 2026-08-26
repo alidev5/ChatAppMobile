@@ -3,7 +3,6 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { useSession } from './core/state/SessionContext';
-import { useChat } from './core/state/ChatContext';
 import { ConversationsScreen } from './features/chat/ConversationsScreen';
 import { FriendsScreen } from './features/friends/FriendsScreen';
 import { SearchScreen } from './features/search/SearchScreen';
@@ -48,7 +47,6 @@ export function HomeScreen({
   const { user, logout } = useSession();
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
-  const { refreshConversations } = useChat();
   const { showToast } = useToast();
   const homeFocused = useIsFocused();
   const [tab, setTab] = useState<Tab>('chats');
@@ -83,15 +81,15 @@ export function HomeScreen({
 
   useEffect(() => {
     if (!user) return;
-    pollNotifications();
+    const t = setTimeout(() => {
+      void pollNotifications();
+    }, 2500);
     const interval = setInterval(pollNotifications, NOTIFICATION_POLL_MS);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(t);
+      clearInterval(interval);
+    };
   }, [user, pollNotifications]);
-
-  useEffect(() => {
-    if (!user) return;
-    void refreshConversations().catch(() => {});
-  }, [user, refreshConversations]);
 
   useEffect(() => {
     if (!homeFocused) return;

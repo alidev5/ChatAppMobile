@@ -317,6 +317,9 @@ export const api = {
     );
   },
 
+  getMessage: (messageId: string) =>
+    request<ChatMessage>('GET', `/messages/${encodeURIComponent(messageId)}`),
+
   uploadMedia: (
     file: {
       uri: string;

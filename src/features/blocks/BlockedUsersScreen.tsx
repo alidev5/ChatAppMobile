@@ -91,7 +91,8 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
     try {
       const status = await api.unblockUser(username);
       if (user) await writeGateFromDb(user.id, status);
-      await load();
+      setBlocks(prev => prev.filter(b => b.username !== username));
+      void load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not unblock user');
     } finally {
@@ -145,7 +146,7 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
       <ConfirmDialog
         visible={!!pendingUnblock}
         title={`Unblock ${pendingUnblock}?`}
-        body="You can message each other again."
+        body="This removes your block. If they also blocked you, messaging stays off until they unblock too."
         onClose={() => setPendingUnblock(null)}
         confirm={{
           label: 'Unblock',

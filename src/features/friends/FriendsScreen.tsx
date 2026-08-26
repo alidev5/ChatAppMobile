@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { api, FriendRequestsResponse } from '../../core/api/endpoints';
 import type { ConversationSummary } from '../../core/api/endpoints';
 import { useChat } from '../../core/state/ChatContext';
@@ -34,6 +34,7 @@ export function FriendsScreen({
   const [refreshing, setRefreshing] = useState(false);
   const [actioning, setActioning] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<PendingConfirm>(null);
+  const [friendQuery, setFriendQuery] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -88,14 +89,30 @@ export function FriendsScreen({
     try {
       await api.acceptFriendRequest(id);
       const incoming = requests.incoming.find(r => r.id === id);
-      if (user && incoming?.fromUsername) {
-        const status = await api.getMessagingStatus(incoming.fromUsername);
-        await writeGateFromDb(user.id, status);
+      setRequests(prev => ({
+        ...prev,
+        incoming: prev.incoming.filter(r => r.id !== id),
+      }));
+      if (incoming?.fromUsername) {
+        setFriends(prev =>
+          prev.some(f => f.username === incoming.fromUsername)
+            ? prev
+            : [...prev, { username: incoming.fromUsername }]
+        );
+        if (user) {
+          await writeGateFromDb(user.id, {
+            username: incoming.fromUsername,
+            canMessage: true,
+            friends: true,
+            blockedByMe: false,
+            blockedByThem: false,
+          });
+        }
       }
-      await Promise.all([load(), refreshConversations()]);
     } finally {
       setActioning(null);
     }
+    void Promise.all([load(), refreshConversations()]);
   };
 
   const openFriendChat = async (username: string) => {
@@ -116,27 +133,48 @@ export function FriendsScreen({
 
   const runConfirm = async () => {
     if (!confirm) return;
-    setActioning(confirm.type === 'unfriend' ? `unfriend:${confirm.username}` : confirm.id);
+    const current = confirm;
+    setActioning(current.type === 'unfriend' ? `unfriend:${current.username}` : current.id);
     try {
-      if (confirm.type === 'unfriend') {
-        const status = await api.unfriend(confirm.username);
+      if (current.type === 'unfriend') {
+        const status = await api.unfriend(current.username);
         if (user) await writeGateFromDb(user.id, status);
-        await Promise.all([load(), refreshConversations()]);
-      } else if (confirm.type === 'cancel') {
-        await api.cancelFriendRequest(confirm.id);
-        await load();
+        setFriends(prev => prev.filter(f => f.username !== current.username));
+      } else if (current.type === 'cancel') {
+        await api.cancelFriendRequest(current.id);
+        setRequests(prev => ({
+          ...prev,
+          outgoing: prev.outgoing.filter(r => r.id !== current.id),
+        }));
       } else {
-        await api.rejectFriendRequest(confirm.id);
-        await load();
+        await api.rejectFriendRequest(current.id);
+        setRequests(prev => ({
+          ...prev,
+          incoming: prev.incoming.filter(r => r.id !== current.id),
+        }));
       }
       setConfirm(null);
     } finally {
       setActioning(null);
     }
+    void Promise.all([
+      load(),
+      current.type === 'unfriend' ? refreshConversations() : Promise.resolve(),
+    ]);
   };
 
   const hasAnything =
     requests.incoming.length > 0 || requests.outgoing.length > 0 || friends.length > 0;
+  const q = friendQuery.trim().toLowerCase();
+  const visibleFriends = q
+    ? friends.filter(f => f.username.toLowerCase().includes(q))
+    : friends;
+  const visibleIncoming = q
+    ? requests.incoming.filter(r => (r.fromUsername || '').toLowerCase().includes(q))
+    : requests.incoming;
+  const visibleOutgoing = q
+    ? requests.outgoing.filter(r => (r.toUsername || '').toLowerCase().includes(q))
+    : requests.outgoing;
 
   const confirmCopy =
     confirm?.type === 'unfriend'
@@ -172,12 +210,22 @@ export function FriendsScreen({
           title="No friends yet"
           subtitle="Use Search to find people and send a request."
         />
-      ) : null}
+      ) : (
+        <TextInput
+          value={friendQuery}
+          onChangeText={setFriendQuery}
+          placeholder="Search friends"
+          placeholderTextColor={colors.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={styles.search}
+        />
+      )}
 
-      {requests.incoming.length > 0 ? (
+      {visibleIncoming.length > 0 ? (
         <>
           <Text style={styles.sectionTitle}>Incoming</Text>
-          {requests.incoming.map(req => (
+          {visibleIncoming.map(req => (
             <View key={req.id} style={styles.row}>
               <Avatar name={req.fromUsername} size={52} />
               <View style={{ flex: 1 }}>
@@ -210,10 +258,10 @@ export function FriendsScreen({
         </>
       ) : null}
 
-      {requests.outgoing.length > 0 ? (
+      {visibleOutgoing.length > 0 ? (
         <>
           <Text style={styles.sectionTitle}>Sent</Text>
-          {requests.outgoing.map(req => (
+          {visibleOutgoing.map(req => (
             <View key={req.id} style={styles.row}>
               <Avatar name={req.toUsername} size={52} />
               <View style={{ flex: 1 }}>
@@ -238,12 +286,12 @@ export function FriendsScreen({
         </>
       ) : null}
 
-      {friends.length > 0 ? (
+      {visibleFriends.length > 0 ? (
         <>
           <Text style={styles.sectionTitle}>
-            Friends <Text style={styles.count}>{friends.length}</Text>
+            Friends <Text style={styles.count}>{visibleFriends.length}</Text>
           </Text>
-          {friends.map(friend => (
+          {visibleFriends.map(friend => (
             <View key={friend.username} style={styles.row}>
               <Pressable
                 style={styles.friendOpen}
@@ -273,6 +321,13 @@ export function FriendsScreen({
             </View>
           ))}
         </>
+      ) : null}
+
+      {q &&
+      visibleFriends.length === 0 &&
+      visibleIncoming.length === 0 &&
+      visibleOutgoing.length === 0 ? (
+        <Text style={styles.rowSub}>No friends match “{friendQuery.trim()}”.</Text>
       ) : null}
 
       <ConfirmDialog
@@ -342,6 +397,18 @@ function makeStyles(c: ColorTokens) {
     alignItems: 'center',
     gap: spacing.md,
     minWidth: 0,
+  },
+  search: {
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+    backgroundColor: c.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 12,
+    fontSize: 16,
+    color: c.textPrimary,
   },
 });
 }

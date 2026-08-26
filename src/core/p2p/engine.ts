@@ -672,6 +672,11 @@ export async function handleP2pSignal(msg: P2pSignal) {
       : 'They are not in the app right now';
     const conv = msg.conversationId ? String(msg.conversationId) : '';
     const matchesConv = (id?: string | null) => !conv || !id || String(id) === conv;
+    const hasTransfer =
+      !!acceptWaiter ||
+      !!(incoming && matchesConv(incoming.conversationId)) ||
+      !!(session && matchesConv(session.conversationId));
+    if (!hasTransfer) return;
     if (acceptWaiter && matchesConv(session?.conversationId)) {
       const w = acceptWaiter;
       acceptWaiter = null;
@@ -687,7 +692,7 @@ export async function handleP2pSignal(msg: P2pSignal) {
       incoming = null;
       handlers?.onIncomingCleared();
     }
-    if (!session || matchesConv(session.conversationId)) {
+    if (session && matchesConv(session.conversationId)) {
       handlers?.onError(failMessage);
       closeSession();
     }

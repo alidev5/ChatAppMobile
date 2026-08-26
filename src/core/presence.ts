@@ -31,12 +31,8 @@ export function usePeerPresence(otherUserId?: string | null, otherUsername?: str
       }
     };
     load().catch(() => {});
-    const interval = setInterval(() => {
-      load().catch(() => {});
-    }, 30000);
     return () => {
       cancelled = true;
-      clearInterval(interval);
     };
   }, [otherUsername]);
 
